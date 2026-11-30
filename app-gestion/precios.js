@@ -139,6 +139,14 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 });
+    function redondearPrecio(precio) {
+      // Si es menor a 10.000, redondea hacia arriba de a 100 (ej: 2604 -> 2700)
+        if (precio < 10000) {
+        return Math.ceil(precio / 100) * 100;
+        }
+      // Si es 10.000 o más, redondea hacia arriba de a 1000 (ej: 14430 -> 15000)
+      return Math.ceil(precio / 1000) * 1000;
+    }
 
 // 4. Imprimir Lista Minorista (Oculta porcentajes y precio mayorista)
 window.imprimirMinorista = function() {
