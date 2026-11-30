@@ -1,6 +1,17 @@
 import { db } from "./app.js";
 import { collection, getDocs, doc, updateDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
+// Redondea siempre hacia arriba de a $100
+function redondearPrecio(precio) {
+    const monto = Number(precio) || 0;
+    if (monto <= 0) return 0;
+    return Math.ceil(monto / 100) * 100;
+}
+
+function formatearARS(numero) {
+    return numero.toLocaleString("es-AR");
+}
+
 // 1. Cargar y renderizar la tabla de Lista de Precios
 export async function cargarListaPrecios() {
     const tabla = document.getElementById("tabla-precios"); // Asegurate que coincida con tu ID
@@ -34,22 +45,25 @@ export async function cargarListaPrecios() {
             const margenMinorista = producto.margenMinorista !== undefined ? Number(producto.margenMinorista) : 100;
             const margenMayorista = producto.margenMayorista !== undefined ? Number(producto.margenMayorista) : 50;
 
-            const precioMinorista = costoUnitario * (1 + margenMinorista / 100);
-            const precioMayorista = costoUnitario * (1 + margenMayorista / 100);
+            const precioMinoristaBruto = costoUnitario * (1 + margenMinorista / 100);
+            const precioMayoristaBruto = costoUnitario * (1 + margenMayorista / 100);
+
+            const precioMinorista = redondearPrecio(precioMinoristaBruto);
+            const precioMayorista = redondearPrecio(precioMayoristaBruto);
 
             tabla.innerHTML += `
                 <tr class="fila-producto">
                     <td><strong>${producto.nombre || "Sin nombre"}</strong></td>
-                    <td>$${costoUnitario.toFixed(2)}</td>
+                    <td>$${formatearARS(Number(costoUnitario.toFixed(2)))}</td>
                     <td>
                         <div class="d-flex flex-column">
-                            <span class="fw-bold text-success fs-6">$${precioMinorista.toFixed(2)}</span>
+                            <span class="fw-bold text-success fs-6">$${formatearARS(precioMinorista)}</span>
                             <small class="text-muted">+${margenMinorista}% ganancia</small>
                         </div>
                     </td>
                     <td>
                         <div class="d-flex flex-column">
-                            <span class="fw-bold text-primary fs-6">$${precioMayorista.toFixed(2)}</span>
+                            <span class="fw-bold text-primary fs-6">$${formatearARS(precioMayorista)}</span>
                             <small class="text-muted">+${margenMayorista}% ganancia</small>
                         </div>
                     </td>
@@ -66,6 +80,7 @@ export async function cargarListaPrecios() {
         console.error("Error al cargar lista de precios: ", e);
     }
 }
+
 // 2. Abrir modal individual
 window.abrirModalMargenes = function(id, nombre, actualMinorista, actualMayorista) {
     document.getElementById("productoIdMargen").value = id;
@@ -139,14 +154,6 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 });
-    function redondearPrecio(precio) {
-      // Si es menor a 10.000, redondea hacia arriba de a 100 (ej: 2604 -> 2700)
-        if (precio < 10000) {
-        return Math.ceil(precio / 100) * 100;
-        }
-      // Si es 10.000 o más, redondea hacia arriba de a 1000 (ej: 14430 -> 15000)
-      return Math.ceil(precio / 1000) * 1000;
-    }
 
 // 4. Imprimir Lista Minorista (Oculta porcentajes y precio mayorista)
 window.imprimirMinorista = function() {
@@ -161,6 +168,7 @@ window.imprimirMayorista = function() {
     window.print();
     document.body.classList.remove("modo-impresion-mayorista");
 };
+
 // 5. Buscador
 export function inicializarBuscadorPrecios() {
     const buscadorPrecios = document.getElementById("buscadorPrecios");
