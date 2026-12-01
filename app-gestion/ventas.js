@@ -3,6 +3,17 @@ import { collection, getDocs, addDoc, doc, updateDoc, getDoc, serverTimestamp } 
 
 let carrito = [];
 
+// Redondea siempre hacia arriba de a $100
+function redondearPrecio(precio) {
+    const monto = Number(precio) || 0;
+    if (monto <= 0) return 0;
+    return Math.ceil(monto / 100) * 100;
+}
+
+function formatearARS(numero) {
+    return (Number(numero) || 0).toLocaleString("es-AR");
+}
+
 // 1. Cargar los selects de Clientes y Productos en la pantalla de ventas
 export async function inicializarSelectsVenta() {
     const selectCliente = document.getElementById("selectCliente");
@@ -18,7 +29,7 @@ export async function inicializarSelectsVenta() {
         selectCliente.innerHTML += `<option value="${docSnap.id}">${c.nombre} (DNI: ${c.dni || 'S/N'})</option>`;
     });
 
-    // Cargar Productos Terminados (con su precio minorista por defecto)
+    // Cargar Productos Terminados (con su precio minorista redondeado por defecto)
     selectProducto.innerHTML = `<option value="">Seleccionar producto...</option>`;
     const snapRecetas = await getDocs(collection(db, "recetas"));
     snapRecetas.forEach(docSnap => {
@@ -26,18 +37,19 @@ export async function inicializarSelectsVenta() {
         if (r.tipo === "producto_final" || r.tipo === "final") {
             const costo = Number(r.costoUnitario) || 0;
             const margen = r.margenMinorista !== undefined ? Number(r.margenMinorista) : 100;
-            const precioVenta = costo * (1 + margen / 100);
+            const precioVentaBruto = costo * (1 + margen / 100);
+            const precioVenta = redondearPrecio(precioVentaBruto);
 
             selectProducto.innerHTML += `
                 <option value="${docSnap.id}" data-nombre="${r.nombre}" data-precio="${precioVenta}" data-stock="${r.stock || 0}">
-                    ${r.nombre} - Stock: ${r.stock || 0}u. ($${precioVenta.toFixed(2)})
+                    ${r.nombre} - Stock: ${r.stock || 0}u. ($${formatearARS(precioVenta)})
                 </option>
             `;
         }
     });
 }
 
-// 2. Manejo del Carrito
+// 2. Manejo del Carrito (permite cargar aunque no haya stock, marcando lo faltante como pendiente a entregar)
 export function configurarCarrito() {
     const btnAgregar = document.getElementById("btnAgregarCarrito");
     if (!btnAgregar) return;
@@ -54,8 +66,8 @@ export function configurarCarrito() {
 
         const option = selectProd.options[selectProd.selectedIndex];
         const nombre = option.getAttribute("data-nombre");
-        const precio = Number(option.getAttribute("data-precio"));
-        const stockDisponible = Number(option.getAttribute("data-stock"));
+        const precio = redondearPrecio(Number(option.getAttribute("data-precio")));
+        const stockDisponible = Number(option.getAttribute("data-stock")) || 0;
         const cantidad = Number(cantidadInput.value);
 
         if (cantidad <= 0) {
@@ -63,26 +75,34 @@ export function configurarCarrito() {
             return;
         }
 
-        // Validar si hay stock suficiente en productos terminados
-        // Sumamos si ya estaba en el carrito
         const itemExistente = carrito.find(item => item.idProducto === idProducto);
-        const cantidadEnCarrito = itemExistente ? itemExistente.cantidad : 0;
+        const cantidadTotalNueva = (itemExistente ? itemExistente.cantidad : 0) + cantidad;
 
-        if ((cantidadEnCarrito + cantidad) > stockDisponible) {
-            alert(`Stock insuficiente. Stock disponible: ${stockDisponible} unidades.`);
-            return;
+        // Cuántas unidades salen de stock ahora y cuántas quedan pendientes a entregar
+        const unidadesConStock = Math.min(cantidadTotalNueva, stockDisponible);
+        const unidadesPendientes = Math.max(0, cantidadTotalNueva - stockDisponible);
+        const pendienteEntrega = unidadesPendientes > 0;
+
+        if (pendienteEntrega) {
+            alert(`Sin stock suficiente (${stockDisponible}u. disponibles). Se cargará como encargo: ${unidadesPendientes}u. quedarán "Pendiente a entregar".`);
         }
 
         if (itemExistente) {
-            itemExistente.cantidad += cantidad;
+            itemExistente.cantidad = cantidadTotalNueva;
+            itemExistente.unidadesConStock = unidadesConStock;
+            itemExistente.unidadesPendientes = unidadesPendientes;
+            itemExistente.pendienteEntrega = pendienteEntrega;
             itemExistente.subtotal = itemExistente.cantidad * itemExistente.precioUnitario;
         } else {
             carrito.push({
                 idProducto,
                 nombre,
-                cantidad,
+                cantidad: cantidadTotalNueva,
+                unidadesConStock,
+                unidadesPendientes,
+                pendienteEntrega,
                 precioUnitario: precio,
-                subtotal: cantidad * precio
+                subtotal: cantidadTotalNueva * precio
             });
         }
 
@@ -100,11 +120,18 @@ function renderizarCarrito() {
 
     carrito.forEach((item, index) => {
         totalGeneral += item.subtotal;
+        const badgeEstado = item.pendienteEntrega
+            ? `<span class="badge bg-warning text-dark ms-1">Pendiente a entregar (${item.unidadesPendientes}u.)</span>`
+            : `<span class="badge bg-success ms-1">Listo para entregar</span>`;
+
         tabla.innerHTML += `
             <tr>
-                <td>${item.nombre}</td>
+                <td>
+                    ${item.nombre}
+                    ${badgeEstado}
+                </td>
                 <td>${item.cantidad}</td>
-                <td>$${item.subtotal.toFixed(2)}</td>
+                <td>$${formatearARS(item.subtotal)}</td>
                 <td>
                     <button class="btn btn-sm btn-outline-danger" onclick="window.eliminarItemCarrito(${index})">❌</button>
                 </td>
@@ -112,7 +139,9 @@ function renderizarCarrito() {
         `;
     });
 
-    spanTotal.textContent = totalGeneral.toFixed(2);
+    if (spanTotal) {
+        spanTotal.textContent = formatearARS(totalGeneral);
+    }
 }
 
 window.eliminarItemCarrito = function(index) {
@@ -139,7 +168,9 @@ export function configurarRegistroVenta() {
             return;
         }
 
-        let totalVenta = carrito.reduce((acc, item) => acc + item.subtotal, 0);
+        const totalVenta = carrito.reduce((acc, item) => acc + item.subtotal, 0);
+        const tienePendientes = carrito.some(item => item.pendienteEntrega);
+        const estadoEntrega = tienePendientes ? "pendiente_entrega" : "entregado";
 
         try {
             // A. Registrar la venta en la colección "ventas"
@@ -148,40 +179,41 @@ export function configurarRegistroVenta() {
                 items: carrito,
                 total: totalVenta,
                 medioPago,
+                estadoEntrega,
                 fecha: serverTimestamp()
             });
 
-            // B. Descontar stock de productos terminados y de sus materias primas (ingredientes)
+            // B. Descontar stock solo de las unidades disponibles (unidadesConStock)
             for (const item of carrito) {
                 const idReceta = item.idProducto;
-                const cantidadVendida = Number(item.cantidad) || 0;
+                const cantidadADescontar = item.unidadesConStock !== undefined
+                    ? Number(item.unidadesConStock)
+                    : Number(item.cantidad) || 0;
+
+                if (cantidadADescontar <= 0) continue;
 
                 const refReceta = doc(db, "recetas", idReceta);
                 const snapReceta = await getDoc(refReceta);
 
                 if (snapReceta.exists()) {
                     const recetaData = snapReceta.data();
-                    
+
                     // 1. Descontar stock del producto terminado
                     const stockActualReceta = Number(recetaData.stock) || 0;
-                    const nuevoStockReceta = Math.max(0, stockActualReceta - cantidadVendida);
+                    const nuevoStockReceta = Math.max(0, stockActualReceta - cantidadADescontar);
                     await updateDoc(refReceta, { stock: nuevoStockReceta });
 
                     // 2. Descontar stock de cada materia prima/ingrediente utilizado
                     if (recetaData.ingredientes && Array.isArray(recetaData.ingredientes)) {
                         for (const ing of recetaData.ingredientes) {
-                            // ing.idInsumo tiene el ID de la materia prima
-                            // ing.cantidadUsada es lo que consume 1 sola unidad de la receta
                             if (ing.idInsumo && ing.idInsumo !== "no-encontrado") {
-                                const totalDescontar = ing.cantidadUsada * cantidadVendida;
+                                const totalDescontar = ing.cantidadUsada * cantidadADescontar;
 
                                 const refMateria = doc(db, "materiaPrima", ing.idInsumo);
                                 const snapMateria = await getDoc(refMateria);
 
                                 if (snapMateria.exists()) {
                                     const materiaData = snapMateria.data();
-                                    // Usamos el campo "stock" para restar el inventario físico, 
-                                    // dejando intactos 'cantidad' y 'precio' para que el costo no se altere.
                                     const stockMateriaActual = Number(materiaData.stock) || 0;
                                     const nuevoStockMateria = Math.max(0, stockMateriaActual - totalDescontar);
 
@@ -203,8 +235,12 @@ export function configurarRegistroVenta() {
                 }
             }
 
-            alert("¡Venta registrada con éxito y stock actualizado!");
-            
+            alert(
+                tienePendientes
+                    ? "¡Venta registrada! Quedaron productos marcados como 'Pendiente a entregar'."
+                    : "¡Venta registrada con éxito y stock actualizado!"
+            );
+
             // Limpiar carrito y formulario
             carrito = [];
             renderizarCarrito();
@@ -219,6 +255,18 @@ export function configurarRegistroVenta() {
     });
 }
 
+// Marcar una venta/encargo como entregado
+window.marcarComoEntregado = async function(idVenta) {
+    try {
+        const refVenta = doc(db, "ventas", idVenta);
+        await updateDoc(refVenta, { estadoEntrega: "entregado" });
+        cargarRegistroDiario();
+    } catch (e) {
+        console.error("Error al marcar como entregado: ", e);
+        alert("No se pudo actualizar el estado de entrega.");
+    }
+};
+
 // 4. Cargar el Registro Diario de Ventas
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
@@ -228,24 +276,40 @@ export async function cargarRegistroDiario(filtro = "todos") {
 
     try {
         const querySnapshot = await getDocs(collection(db, "ventas"));
-        
+
         querySnapshot.forEach((docSnap) => {
             const venta = docSnap.data();
-            
+            const esPendiente = venta.estadoEntrega === "pendiente_entrega" ||
+                (Array.isArray(venta.items) && venta.items.some(i => i.pendienteEntrega));
+
             if (filtro === "todos" || venta.medioPago === filtro) {
                 let badgeClass = "bg-secondary";
                 if (venta.medioPago === "efectivo") badgeClass = "bg-success";
                 if (venta.medioPago === "transferencia") badgeClass = "bg-primary";
                 if (venta.medioPago === "cuenta_corriente") badgeClass = "bg-danger";
 
+                const estadoBadge = esPendiente
+                    ? `<span class="badge bg-warning text-dark">Pendiente a entregar</span>`
+                    : `<span class="badge bg-light text-dark border">Entregado</span>`;
+
+                const botonEntregar = esPendiente
+                    ? `<button class="btn btn-sm btn-outline-success mt-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
+                    : "";
+
                 tabla.innerHTML += `
                     <tr class="border-bottom">
                         <td class="py-2">
-                            <div class="d-flex justify-content-between">
-                                <span class="badge ${badgeClass}">${venta.medioPago.toUpperCase()}</span>
-                                <span class="fw-bold text-success">$${Number(venta.total).toFixed(2)}</span>
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <span class="badge ${badgeClass}">${venta.medioPago.toUpperCase()}</span>
+                                    ${estadoBadge}
+                                </div>
+                                <span class="fw-bold text-success">$${formatearARS(venta.total)}</span>
                             </div>
-                            <small class="text-muted">Ítems: ${venta.items.length} prod.</small>
+                            <div class="d-flex justify-content-between align-items-center mt-1">
+                                <small class="text-muted">Ítems: ${venta.items.length} prod.</small>
+                                ${botonEntregar}
+                            </div>
                         </td>
                     </tr>
                 `;
