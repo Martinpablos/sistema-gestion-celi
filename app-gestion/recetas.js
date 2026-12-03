@@ -25,11 +25,16 @@ export async function cargarInsumosParaSelect() {
             });
         });
 
+        // Ordenar alfabéticamente por nombre antes de usar listaElementosCache
+        listaElementosCache.sort((a, b) =>
+            (a.nombre || "").localeCompare(b.nombre || "", "es", { sensitivity: "base" })
+        );
+
         // B. Cargar Sub-recetas existentes (ej: Pan de Miga)
         const snapshotRecetas = await getDocs(collection(db, "recetas"));
         snapshotRecetas.forEach((docSnap) => {
             const data = docSnap.data();
-            // Solo sumamos las que son sub-recetas para ser usadas en productos finales
+
             if (data.tipo === "subreceta") {
                 listaElementosCache.push({
                     id: docSnap.id,
@@ -133,7 +138,7 @@ export async function guardarOActualizarReceta(nombre, tipo, rendimiento) {
             });
         }
         cargarRecetas();
-        // Recargamos la cache para que la nueva sub-receta esté disponible inmediatamente para otros productos
+        // Recargamos la cache para que la nueva sub-receta esté disponible 
         await cargarInsumosParaSelect();
     } catch (e) {
         console.error("Error al guardar/actualizar la receta: ", e);
@@ -143,7 +148,7 @@ export async function guardarOActualizarReceta(nombre, tipo, rendimiento) {
 // 4. Preparar modal para Editar Receta
 window.prepararEdicionReceta = async function(id) {
     try {
-        await cargarInsumosParaSelect(); // Asegurar que tenemos la lista actualizada
+        await cargarInsumosParaSelect(); // lista actualizada
         const refDoc = doc(db, "recetas", id);
         const snapshot = await getDoc(refDoc);
         
@@ -197,7 +202,7 @@ export async function cargarRecetas() {
     try {
         const querySnapshot = await getDocs(collection(db, "recetas"));
         
-        // 1. Pasamos los documentos a un array para poder ordenarlos
+        // 1. Pasamos los documentos a un array para ordenarlos
         let listaRecetas = [];
         querySnapshot.forEach((docSnap) => {
             listaRecetas.push({ id: docSnap.id, ...docSnap.data() });
@@ -210,7 +215,6 @@ export async function cargarRecetas() {
             return nombreA.localeCompare(nombreB);
         });
 
-        // 3. Recorremos el array ya ordenado para armar la tabla
         // 3. Recorremos el array ya ordenado para armar la tabla respetando todas las columnas
         listaRecetas.forEach((receta) => {
             const id = receta.id;
