@@ -1,5 +1,5 @@
 import { db } from "./app.js";
-import { collection, getDocs, addDoc, doc, updateDoc, getDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, getDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 let carrito = [];
 
@@ -21,35 +21,53 @@ export async function inicializarSelectsVenta() {
 
     if (!selectCliente || !selectProducto) return;
 
-    // Cargar Clientes
+    // Cargar Clientes ordenados alfabéticamente
     selectCliente.innerHTML = `<option value="">Seleccionar cliente...</option>`;
     const snapClientes = await getDocs(collection(db, "clientes"));
+    const clientes = [];
     snapClientes.forEach(docSnap => {
-        const c = docSnap.data();
-        selectCliente.innerHTML += `<option value="${docSnap.id}">${c.nombre} (DNI: ${c.dni || 'S/N'})</option>`;
+        clientes.push({ id: docSnap.id, ...docSnap.data() });
+    });
+    clientes.sort((a, b) => (a.nombre || "").localeCompare(b.nombre || ""));
+    clientes.forEach(c => {
+        selectCliente.innerHTML += `<option value="${c.id}">${c.nombre} (DNI: ${c.dni || 'S/N'})</option>`;
     });
 
-    // Cargar Productos Terminados (con su precio minorista redondeado por defecto)
+    // Cargar Productos Terminados ordenados alfabéticamente (con precio minorista y mayorista redondeados)
     selectProducto.innerHTML = `<option value="">Seleccionar producto...</option>`;
     const snapRecetas = await getDocs(collection(db, "recetas"));
+    const productos = [];
     snapRecetas.forEach(docSnap => {
         const r = docSnap.data();
         if (r.tipo === "producto_final" || r.tipo === "final") {
-            const costo = Number(r.costoUnitario) || 0;
-            const margen = r.margenMinorista !== undefined ? Number(r.margenMinorista) : 100;
-            const precioVentaBruto = costo * (1 + margen / 100);
-            const precioVenta = redondearPrecio(precioVentaBruto);
-
-            selectProducto.innerHTML += `
-                <option value="${docSnap.id}" data-nombre="${r.nombre}" data-precio="${precioVenta}" data-stock="${r.stock || 0}">
-                    ${r.nombre} - Stock: ${r.stock || 0}u. ($${formatearARS(precioVenta)})
-                </option>
-            `;
+            productos.push({ id: docSnap.id, ...r });
         }
+    });
+    productos.sort((a, b) => (a.nombre || "").localeCompare(b.nombre || ""));
+
+    productos.forEach(r => {
+        const costo = Number(r.costoUnitario) || 0;
+        const margenMin = r.margenMinorista !== undefined ? Number(r.margenMinorista) : 100;
+        const margenMay = r.margenMayorista !== undefined ? Number(r.margenMayorista) : 50;
+
+        const precioMinorista = redondearPrecio(costo * (1 + margenMin / 100));
+        const precioMayorista = redondearPrecio(costo * (1 + margenMay / 100));
+
+        selectProducto.innerHTML += `
+            <option
+                value="${r.id}"
+                data-nombre="${r.nombre}"
+                data-precio-minorista="${precioMinorista}"
+                data-precio-mayorista="${precioMayorista}"
+                data-stock="${r.stock || 0}"
+            >
+                ${r.nombre} - Stock: ${r.stock || 0}u. (Min: $${formatearARS(precioMinorista)} | May: $${formatearARS(precioMayorista)})
+            </option>
+        `;
     });
 }
 
-// 2. Manejo del Carrito (permite cargar aunque no haya stock, marcando lo faltante como pendiente a entregar)
+// 2. Manejo del Carrito (soporta minorista/mayorista y pendiente a entregar sin stock)
 export function configurarCarrito() {
     const btnAgregar = document.getElementById("btnAgregarCarrito");
     if (!btnAgregar) return;
@@ -57,6 +75,7 @@ export function configurarCarrito() {
     btnAgregar.addEventListener("click", () => {
         const selectProd = document.getElementById("selectProductoVenta");
         const cantidadInput = document.getElementById("cantidadVenta");
+        const selectTipoPrecio = document.getElementById("tipoPrecioVenta");
 
         const idProducto = selectProd.value;
         if (!idProducto) {
@@ -66,7 +85,8 @@ export function configurarCarrito() {
 
         const option = selectProd.options[selectProd.selectedIndex];
         const nombre = option.getAttribute("data-nombre");
-        const precio = redondearPrecio(Number(option.getAttribute("data-precio")));
+        const precioMin = redondearPrecio(Number(option.getAttribute("data-precio-minorista")));
+        const precioMay = redondearPrecio(Number(option.getAttribute("data-precio-mayorista")));
         const stockDisponible = Number(option.getAttribute("data-stock")) || 0;
         const cantidad = Number(cantidadInput.value);
 
@@ -75,7 +95,21 @@ export function configurarCarrito() {
             return;
         }
 
-        const itemExistente = carrito.find(item => item.idProducto === idProducto);
+        // Determinar si es minorista o mayorista
+        let tipoPrecio = "minorista";
+        if (selectTipoPrecio) {
+            tipoPrecio = selectTipoPrecio.value === "mayorista" ? "mayorista" : "minorista";
+        } else {
+            const usarMayorista = confirm(
+                `¿Cargar "${nombre}" a precio MAYORISTA ($${formatearARS(precioMay)})?\nAceptar = Mayorista | Cancelar = Minorista ($${formatearARS(precioMin)})`
+            );
+            tipoPrecio = usarMayorista ? "mayorista" : "minorista";
+        }
+
+        const precio = tipoPrecio === "mayorista" ? precioMay : precioMin;
+        const claveItem = `${idProducto}_${tipoPrecio}`;
+
+        const itemExistente = carrito.find(item => (item.claveItem || `${item.idProducto}_${item.tipoPrecio || "minorista"}`) === claveItem);
         const cantidadTotalNueva = (itemExistente ? itemExistente.cantidad : 0) + cantidad;
 
         // Cuántas unidades salen de stock ahora y cuántas quedan pendientes a entregar
@@ -95,8 +129,10 @@ export function configurarCarrito() {
             itemExistente.subtotal = itemExistente.cantidad * itemExistente.precioUnitario;
         } else {
             carrito.push({
+                claveItem,
                 idProducto,
                 nombre,
+                tipoPrecio,
                 cantidad: cantidadTotalNueva,
                 unidadesConStock,
                 unidadesPendientes,
@@ -120,6 +156,10 @@ function renderizarCarrito() {
 
     carrito.forEach((item, index) => {
         totalGeneral += item.subtotal;
+        const badgeTipo = item.tipoPrecio === "mayorista"
+            ? `<span class="badge bg-primary ms-1">Mayorista</span>`
+            : `<span class="badge bg-secondary ms-1">Minorista</span>`;
+
         const badgeEstado = item.pendienteEntrega
             ? `<span class="badge bg-warning text-dark ms-1">Pendiente a entregar (${item.unidadesPendientes}u.)</span>`
             : `<span class="badge bg-success ms-1">Listo para entregar</span>`;
@@ -128,6 +168,7 @@ function renderizarCarrito() {
             <tr>
                 <td>
                     ${item.nombre}
+                    ${badgeTipo}
                     ${badgeEstado}
                 </td>
                 <td>${item.cantidad}</td>
@@ -267,6 +308,19 @@ window.marcarComoEntregado = async function(idVenta) {
     }
 };
 
+// Borrar una venta cargada por error
+window.eliminarVenta = async function(idVenta) {
+    if (!confirm("¿Estás seguro de que querés borrar esta venta?")) return;
+
+    try {
+        await deleteDoc(doc(db, "ventas", idVenta));
+        cargarRegistroDiario();
+    } catch (e) {
+        console.error("Error al borrar la venta: ", e);
+        alert("No se pudo borrar la venta.");
+    }
+};
+
 // 4. Cargar el Registro Diario de Ventas
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
@@ -293,7 +347,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
                     : `<span class="badge bg-light text-dark border">Entregado</span>`;
 
                 const botonEntregar = esPendiente
-                    ? `<button class="btn btn-sm btn-outline-success mt-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
+                    ? `<button class="btn btn-sm btn-outline-success me-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
                     : "";
 
                 tabla.innerHTML += `
@@ -308,7 +362,10 @@ export async function cargarRegistroDiario(filtro = "todos") {
                             </div>
                             <div class="d-flex justify-content-between align-items-center mt-1">
                                 <small class="text-muted">Ítems: ${venta.items.length} prod.</small>
-                                ${botonEntregar}
+                                <div>
+                                    ${botonEntregar}
+                                    <button class="btn btn-sm btn-outline-danger" onclick="window.eliminarVenta('${docSnap.id}')">Borrar</button>
+                                </div>
                             </div>
                         </td>
                     </tr>

@@ -1,6 +1,6 @@
 // Importar Firebase desde los CDNs oficiales
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, doc, getDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, doc, getDoc, updateDoc, deleteDoc, writeBatch } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 // Tus credenciales reales de Firebase
 const firebaseConfig = {
@@ -30,6 +30,86 @@ import { inicializarAutenticacionBalance } from "./auth.js";
 // 1. LÓGICA DE MATERIA PRIMA
 // ==========================================
 let idItemEnEdicion = null;
+
+// Recalcula automáticamente el costoUnitario de todas las recetas cuando cambia una materia prima
+async function recalcularTodasLasRecetas() {
+    try {
+        const [snapMaterias, snapRecetas] = await Promise.all([
+            getDocs(collection(db, "materiaPrima")),
+            getDocs(collection(db, "recetas"))
+        ]);
+
+        // Mapa de costo unitario actual de cada materia prima
+        const costosMateria = {};
+        snapMaterias.forEach((docSnap) => {
+            const mp = docSnap.data();
+            const cant = Number(mp.cantidad) || 0;
+            const prec = Number(mp.precio) || 0;
+            costosMateria[docSnap.id] = cant > 0 ? prec / cant : 0;
+        });
+
+        // Guardamos las recetas en memoria para resolver también sub-recetas si existieran
+        const recetasMap = {};
+        snapRecetas.forEach((docSnap) => {
+            recetasMap[docSnap.id] = { id: docSnap.id, ...docSnap.data() };
+        });
+
+        const calcularCostoReceta = (receta, visitados = new Set()) => {
+            if (!receta || visitados.has(receta.id)) return Number(receta?.costoUnitario) || 0;
+            visitados.add(receta.id);
+
+            let costoTotal = 0;
+            if (Array.isArray(receta.ingredientes)) {
+                receta.ingredientes.forEach((ing) => {
+                    const cantUsada = Number(ing.cantidadUsada) || 0;
+                    const idInsumo = ing.idInsumo;
+
+                    if (idInsumo && costosMateria[idInsumo] !== undefined) {
+                        costoTotal += costosMateria[idInsumo] * cantUsada;
+                    } else if (idInsumo && recetasMap[idInsumo]) {
+                        // Por si un ingrediente es otra receta / elaboración intermedia
+                        const costoSubReceta = calcularCostoReceta(recetasMap[idInsumo], new Set(visitados));
+                        costoTotal += costoSubReceta * cantUsada;
+                    } else if (ing.costoUnitario !== undefined) {
+                        costoTotal += (Number(ing.costoUnitario) || 0) * cantUsada;
+                    }
+                });
+            }
+
+            const rendimiento = Number(receta.rendimiento) || 1;
+            return rendimiento > 0 ? costoTotal / rendimiento : 0;
+        };
+
+        const batch = writeBatch(db);
+        let huboCambios = false;
+
+        Object.values(recetasMap).forEach((receta) => {
+            if (!Array.isArray(receta.ingredientes) || receta.ingredientes.length === 0) return;
+
+            const nuevoCostoUnitario = Number(calcularCostoReceta(receta).toFixed(2));
+            const costoAnterior = Number(receta.costoUnitario) || 0;
+
+            if (Math.abs(nuevoCostoUnitario - costoAnterior) > 0.009) {
+                const refReceta = doc(db, "recetas", receta.id);
+                const updateData = { costoUnitario: nuevoCostoUnitario };
+
+                if (receta.costoTotal !== undefined) {
+                    const rendimiento = Number(receta.rendimiento) || 1;
+                    updateData.costoTotal = Number((nuevoCostoUnitario * rendimiento).toFixed(2));
+                }
+
+                batch.update(refReceta, updateData);
+                huboCambios = true;
+            }
+        });
+
+        if (huboCambios) {
+            await batch.commit();
+        }
+    } catch (e) {
+        console.error("Error al recalcular costos de recetas: ", e);
+    }
+}
 
 async function cargarMateriasPrimas() {
     const tabla = document.getElementById("tabla-materia-prima");
@@ -86,6 +166,7 @@ window.eliminarMateriaPrima = async function(id) {
         try {
             await deleteDoc(doc(db, "materiaPrima", id));
             cargarMateriasPrimas();
+            cargarInsumosParaSelect();
         } catch (e) {
             console.error("Error al eliminar la materia prima: ", e);
         }
@@ -102,6 +183,7 @@ async function guardarMateriaPrima(nombre, cantidad, precio, stock) {
             fecha: new Date()
         });
         cargarMateriasPrimas();
+        cargarInsumosParaSelect();
     } catch (e) {
         console.error("Error al guardar en Firebase: ", e);
     }
@@ -116,7 +198,16 @@ async function actualizarMateriaPrima(id, nombre, cantidad, precio, stock) {
             precio: Number(precio),
             stock: Number(stock)
         });
+
+        // Recalculamos automáticamente los costos de las recetas y refrescamos las demás vistas
+        await recalcularTodasLasRecetas();
+
         cargarMateriasPrimas();
+        cargarInsumosParaSelect();
+        cargarRecetas();
+        cargarListaPrecios();
+        cargarStockProductos();
+        inicializarSelectsVenta();
     } catch (e) {
         console.error("Error al actualizar: ", e);
     }
@@ -252,11 +343,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
 // buscador de recetas
-const buscadorRecetas = document.getElementById("buscadorRecetas"); // Asegúrate de que el input en tu HTML de recetas tenga este ID
+const buscadorRecetas = document.getElementById("buscadorRecetas");
 if (buscadorRecetas) {
     buscadorRecetas.addEventListener("input", (e) => {
         const textoBusqueda = e.target.value.toLowerCase();
-        const filas = document.querySelectorAll("#tabla-recetas tr"); // Apunta a la tabla de recetas
+        const filas = document.querySelectorAll("#tabla-recetas tr");
 
         filas.forEach(fila => {
             const celdaNombre = fila.querySelector("td");
