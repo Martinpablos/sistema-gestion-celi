@@ -42,68 +42,85 @@
     <div class="main-content">
         <div class="tab-content">
 
-            <!-- SECCIÓN 1: MATERIA PRIMA -->
-<div class="tab-pane fade show active" id="materia-prima">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h2>Gestión de Materia Prima</h2>
-        <button class="btn btn-dark" data-bs-toggle="modal" data-bs-target="#modalMateriaPrima">+ Nueva Materia Prima</button>
+<!-- SECCIÓN 1: MATERIA PRIMA -->
+    <div class="tab-pane fade show active" id="materia-prima">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <h2 class="mb-0">Gestión de Materia Prima</h2>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-danger" id="btnEliminarSeleccionadasMp" disabled>
+                    Eliminar seleccionadas (0)
+                </button>
+                <button type="button" class="btn btn-dark" data-bs-toggle="modal" data-bs-target="#modalMateriaPrima">
+                    + Nueva Materia Prima
+                </button>
+            </div>
+        </div>
+    
+        <!-- BARRA DE BÚSQUEDA -->
+        <div class="mb-3">
+            <input type="text" id="buscadorMp" class="form-control custom-card" placeholder="🔍 Buscar materia prima por nombre o proveedor...">
+        </div>
+    
+        <div class="card custom-card p-4 shadow-sm">
+            <div class="table-responsive">
+                <table class="table align-middle">
+                    <thead>
+                        <tr>
+                            <th style="width: 40px;">
+                                <input type="checkbox" class="form-check-input" id="checkTodosMp" title="Seleccionar todos">
+                            </th>
+                            <th>Nombre</th>
+                            <th>Cantidad Comprada</th>
+                            <th>Precio Total</th>
+                            <th>Costo (gr/ml)</th>
+                            <th>Stock Actual</th>
+                            <th>Acciones</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-materia-prima">
+                        <!-- Se carga dinámicamente -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
     </div>
     
-    <!-- NUEVO: BARRA DE BÚSQUEDA -->
-    <div class="mb-3">
-        <input type="text" id="buscadorMp" class="form-control custom-card" placeholder="🔍 Buscar materia prima por nombre...">
-    </div>
-
-    <div class="card custom-card p-4 shadow-sm">
-        <table class="table align-middle">
-            <thead>
-                <tr>
-                    <th>Nombre</th>
-                    <th>Cantidad Comprada</th>
-                    <th>Precio Total</th>
-                    <th>Costo (gr/ml)</th>
-                    <th>Stock Actual</th>
-                    <th>Acciones</th>
-                </tr>
-            </thead>
-            <tbody id="tabla-materia-prima">
-                <!-- Se carga dinámicamente -->
-            </tbody>
-        </table>
-    </div>
-</div>
-            <!-- BOTON DE NUEVA MATERIA PRIMA -->
-            <div class="modal fade" id="modalMateriaPrima" tabindex="-1" aria-hidden="true">
-                <div class="modal-dialog">
-                    <div class="modal-content custom-card p-3">
-                        <div class="modal-header border-0">
-                            <h5 class="modal-title fw-bold">Agregar Nueva Materia Prima</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+    <!-- MODAL DE NUEVA / EDITAR MATERIA PRIMA -->
+    <div class="modal fade" id="modalMateriaPrima" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content custom-card p-3">
+                <div class="modal-header border-0">
+                    <h5 class="modal-title fw-bold">Agregar / Editar Materia Prima</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="formMateriaPrima">
+                        <div class="mb-3">
+                            <label for="mpNombre" class="form-label">Nombre del Insumo</label>
+                            <input type="text" class="form-control" id="mpNombre" required placeholder="Ej: Harina, Levadura...">
                         </div>
-                        <div class="modal-body">
-                            <form id="formMateriaPrima">
-                                <div class="mb-3">
-                                    <label class="form-label">Nombre del Insumo</label>
-                                    <input type="text" class="form-label form-control" id="mpNombre" required placeholder="Ej: Harina, Levadura...">
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Cantidad / Peso Comprado (ej: 5kg, 1lt)</label>
-                                    <input type="number" step="any" class="form-control" id="mpCantidad" required placeholder="5">
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Precio Total Pagado ($)</label>
-                                    <input type="number" step="any" class="form-control" id="mpPrecio" required placeholder="15000">
-                                </div>
-                                <div class="mb-3">
-                                    <label class="form-label">Stock Inicial</label>
-                                    <input type="number" step="any" class="form-control" id="mpStock" required placeholder="5">
-                                </div>
-                                <button type="submit" class="btn btn-dark w-100 py-2">Guardar Insumo</button>
-                            </form>
+                        <div class="mb-3">
+                            <label for="mpProveedor" class="form-label">Proveedor</label>
+                            <input type="text" class="form-control" id="mpProveedor" placeholder="Ej: Molino Cañuelas, Distribuidora Sur...">
                         </div>
-                    </div>
+                        <div class="mb-3">
+                            <label for="mpCantidad" class="form-label">Cantidad / Peso Comprado (ej: 5kg, 1lt)</label>
+                            <input type="number" step="any" class="form-control" id="mpCantidad" required placeholder="5">
+                        </div>
+                        <div class="mb-3">
+                            <label for="mpPrecio" class="form-label">Precio Total Pagado ($)</label>
+                            <input type="number" step="any" class="form-control" id="mpPrecio" required placeholder="15000">
+                        </div>
+                        <div class="mb-3">
+                            <label for="mpStock" class="form-label">Stock Inicial</label>
+                            <input type="number" step="any" class="form-control" id="mpStock" required placeholder="5">
+                        </div>
+                        <button type="submit" class="btn btn-dark w-100 py-2">Guardar Insumo</button>
+                    </form>
                 </div>
             </div>
+        </div>
+    </div>
 
             <!-- SECCIÓN 2: RECETAS Y SUB-RECETAS -->
                 <div class="tab-pane fade" id="recetas">

@@ -111,6 +111,22 @@ async function recalcularTodasLasRecetas() {
     }
 }
 
+function actualizarContadorSeleccionMp() {
+    const btnEliminarLote = document.getElementById("btnEliminarSeleccionadasMp");
+    const checkTodos = document.getElementById("checkTodosMp");
+    const checks = document.querySelectorAll(".check-mp");
+    const seleccionados = document.querySelectorAll(".check-mp:checked");
+
+    if (btnEliminarLote) {
+        btnEliminarLote.textContent = `Eliminar seleccionadas (${seleccionados.length})`;
+        btnEliminarLote.disabled = seleccionados.length === 0;
+    }
+
+    if (checkTodos) {
+        checkTodos.checked = checks.length > 0 && seleccionados.length === checks.length;
+    }
+}
+
 async function cargarMateriasPrimas() {
     const tabla = document.getElementById("tabla-materia-prima");
     if (!tabla) return;
@@ -119,7 +135,7 @@ async function cargarMateriasPrimas() {
 
     try {
         const querySnapshot = await getDocs(collection(db, "materiaPrima"));
-        
+
         // 1. Pasamos los documentos a un array para poder ordenarlos
         let listaMaterias = [];
         querySnapshot.forEach((docSnap) => {
@@ -139,11 +155,22 @@ async function cargarMateriasPrimas() {
             const cantidad = Number(item.cantidad) || 0;
             const precio = Number(item.precio) || 0;
             const stock = Number(item.stock) || 0;
+            const proveedor = (item.proveedor || "").trim();
             const costoUnitario = cantidad > 0 ? (precio / cantidad).toFixed(2) : "0.00";
+
+            const detalleProveedor = proveedor
+                ? `<div class="small text-muted">Proveedor: ${proveedor}</div>`
+                : `<div class="small text-muted">Proveedor: Sin especificar</div>`;
 
             tabla.innerHTML += `
                 <tr>
-                    <td><strong>${item.nombre || "Sin nombre"}</strong></td>
+                    <td>
+                        <input type="checkbox" class="form-check-input check-mp" value="${id}" onchange="actualizarContadorSeleccionMp()">
+                    </td>
+                    <td>
+                        <strong>${item.nombre || "Sin nombre"}</strong>
+                        ${detalleProveedor}
+                    </td>
                     <td>${cantidad}</td>
                     <td>$${precio}</td>
                     <td>$${costoUnitario}</td>
@@ -156,10 +183,14 @@ async function cargarMateriasPrimas() {
             `;
         });
 
+        actualizarContadorSeleccionMp();
+
     } catch (e) {
         console.error("Error al cargar datos de Firebase: ", e);
     }
 }
+
+window.actualizarContadorSeleccionMp = actualizarContadorSeleccionMp;
 
 window.eliminarMateriaPrima = async function(id) {
     if (confirm("¿Estás seguro de que querés eliminar esta materia prima?")) {
@@ -173,13 +204,37 @@ window.eliminarMateriaPrima = async function(id) {
     }
 };
 
-async function guardarMateriaPrima(nombre, cantidad, precio, stock) {
+async function eliminarMateriasPrimasSeleccionadas() {
+    const seleccionados = Array.from(document.querySelectorAll(".check-mp:checked")).map(cb => cb.value);
+    if (seleccionados.length === 0) return;
+
+    if (!confirm(`¿Estás seguro de que querés eliminar ${seleccionados.length} materia(s) prima(s) seleccionada(s)?`)) {
+        return;
+    }
+
+    try {
+        const batch = writeBatch(db);
+        seleccionados.forEach((id) => {
+            batch.delete(doc(db, "materiaPrima", id));
+        });
+        await batch.commit();
+
+        cargarMateriasPrimas();
+        cargarInsumosParaSelect();
+    } catch (e) {
+        console.error("Error al eliminar materias primas seleccionadas: ", e);
+        alert("Hubo un error al eliminar las materias primas seleccionadas.");
+    }
+}
+
+async function guardarMateriaPrima(nombre, cantidad, precio, stock, proveedor) {
     try {
         await addDoc(collection(db, "materiaPrima"), {
             nombre: nombre,
             cantidad: Number(cantidad),
             precio: Number(precio),
             stock: Number(stock),
+            proveedor: (proveedor || "").trim(),
             fecha: new Date()
         });
         cargarMateriasPrimas();
@@ -189,14 +244,15 @@ async function guardarMateriaPrima(nombre, cantidad, precio, stock) {
     }
 }
 
-async function actualizarMateriaPrima(id, nombre, cantidad, precio, stock) {
+async function actualizarMateriaPrima(id, nombre, cantidad, precio, stock, proveedor) {
     try {
         const refDoc = doc(db, "materiaPrima", id);
         await updateDoc(refDoc, {
             nombre: nombre,
             cantidad: Number(cantidad),
             precio: Number(precio),
-            stock: Number(stock)
+            stock: Number(stock),
+            proveedor: (proveedor || "").trim()
         });
 
         // Recalculamos automáticamente los costos de las recetas y refrescamos las demás vistas
@@ -217,15 +273,17 @@ window.prepararEdicion = async function(id) {
     try {
         const refDoc = doc(db, "materiaPrima", id);
         const snapshot = await getDoc(refDoc);
-        
+
         if (snapshot.exists()) {
             const data = snapshot.data();
-            document.getElementById("mpNombre").value = data.nombre;
-            document.getElementById("mpCantidad").value = data.cantidad;
-            document.getElementById("mpPrecio").value = data.precio;
-            document.getElementById("mpStock").value = data.stock;
-            
-            idItemEnEdicion = id; 
+            document.getElementById("mpNombre").value = data.nombre || "";
+            document.getElementById("mpCantidad").value = data.cantidad ?? "";
+            document.getElementById("mpPrecio").value = data.precio ?? "";
+            document.getElementById("mpStock").value = data.stock ?? "";
+            const inputProveedor = document.getElementById("mpProveedor");
+            if (inputProveedor) inputProveedor.value = data.proveedor || "";
+
+            idItemEnEdicion = id;
 
             const modalEl = document.getElementById('modalMateriaPrima');
             const modal = new bootstrap.Modal(modalEl);
@@ -245,12 +303,14 @@ if (formMateriaPrima) {
         const cantidad = document.getElementById("mpCantidad").value;
         const precio = document.getElementById("mpPrecio").value;
         const stock = document.getElementById("mpStock").value;
+        const inputProveedor = document.getElementById("mpProveedor");
+        const proveedor = inputProveedor ? inputProveedor.value : "";
 
         if (idItemEnEdicion) {
-            await actualizarMateriaPrima(idItemEnEdicion, nombre, cantidad, precio, stock);
-            idItemEnEdicion = null; 
+            await actualizarMateriaPrima(idItemEnEdicion, nombre, cantidad, precio, stock, proveedor);
+            idItemEnEdicion = null;
         } else {
-            await guardarMateriaPrima(nombre, cantidad, precio, stock);
+            await guardarMateriaPrima(nombre, cantidad, precio, stock, proveedor);
         }
 
         formMateriaPrima.reset();
@@ -267,8 +327,8 @@ if (buscadorMp) {
         const filas = document.querySelectorAll("#tabla-materia-prima tr");
 
         filas.forEach(fila => {
-            const nombreInsumo = fila.querySelector("td").textContent.toLowerCase();
-            if (nombreInsumo.includes(textoBusqueda)) {
+            const textoFila = fila.textContent.toLowerCase();
+            if (textoFila.includes(textoBusqueda)) {
                 fila.style.display = "";
             } else {
                 fila.style.display = "none";
@@ -284,6 +344,23 @@ if (buscadorMp) {
 document.addEventListener("DOMContentLoaded", () => {
     // Cargar Materia Prima
     cargarMateriasPrimas();
+
+    // Seleccionar / deseleccionar todas las materias primas
+    const checkTodosMp = document.getElementById("checkTodosMp");
+    if (checkTodosMp) {
+        checkTodosMp.addEventListener("change", (e) => {
+            document.querySelectorAll(".check-mp").forEach(cb => {
+                cb.checked = e.target.checked;
+            });
+            actualizarContadorSeleccionMp();
+        });
+    }
+
+    // Botón eliminar seleccionadas
+    const btnEliminarSeleccionadasMp = document.getElementById("btnEliminarSeleccionadasMp");
+    if (btnEliminarSeleccionadasMp) {
+        btnEliminarSeleccionadasMp.addEventListener("click", eliminarMateriasPrimasSeleccionadas);
+    }
 
     // Cargar Recetas y preparar selectores
     cargarRecetas();
