@@ -67,7 +67,7 @@ export async function inicializarSelectsVenta() {
     });
 }
 
-// 2. Manejo del Carrito (soporta minorista/mayorista y pendiente a entregar sin stock)
+// 2. Manejo del Carrito (minorista/mayorista, precio manual y pendiente a entregar sin stock)
 export function configurarCarrito() {
     const btnAgregar = document.getElementById("btnAgregarCarrito");
     if (!btnAgregar) return;
@@ -76,6 +76,7 @@ export function configurarCarrito() {
         const selectProd = document.getElementById("selectProductoVenta");
         const cantidadInput = document.getElementById("cantidadVenta");
         const selectTipoPrecio = document.getElementById("tipoPrecioVenta");
+        const inputPrecioManual = document.getElementById("precioManualVenta");
 
         const idProducto = selectProd.value;
         if (!idProducto) {
@@ -106,10 +107,20 @@ export function configurarCarrito() {
             tipoPrecio = usarMayorista ? "mayorista" : "minorista";
         }
 
-        const precio = tipoPrecio === "mayorista" ? precioMay : precioMin;
-        const claveItem = `${idProducto}_${tipoPrecio}`;
+        const precioBase = tipoPrecio === "mayorista" ? precioMay : precioMin;
+        const precioManual = inputPrecioManual && inputPrecioManual.value.trim() !== ""
+            ? Number(inputPrecioManual.value)
+            : NaN;
 
-        const itemExistente = carrito.find(item => (item.claveItem || `${item.idProducto}_${item.tipoPrecio || "minorista"}`) === claveItem);
+        if (inputPrecioManual && inputPrecioManual.value.trim() !== "" && (isNaN(precioManual) || precioManual < 0)) {
+            alert("Ingresá un precio unitario válido.");
+            return;
+        }
+
+        const precio = !isNaN(precioManual) && precioManual >= 0 ? precioManual : precioBase;
+        const claveItem = `${idProducto}_${tipoPrecio}_${precio}`;
+
+        const itemExistente = carrito.find(item => (item.claveItem || `${item.idProducto}_${item.tipoPrecio || "minorista"}_${item.precioUnitario}`) === claveItem);
         const cantidadTotalNueva = (itemExistente ? itemExistente.cantidad : 0) + cantidad;
 
         // Cuántas unidades salen de stock ahora y cuántas quedan pendientes a entregar
@@ -142,6 +153,10 @@ export function configurarCarrito() {
             });
         }
 
+        if (inputPrecioManual) {
+            inputPrecioManual.value = "";
+        }
+
         renderizarCarrito();
     });
 }
@@ -170,11 +185,12 @@ function renderizarCarrito() {
                     ${item.nombre}
                     ${badgeTipo}
                     ${badgeEstado}
+                    <div class="small text-muted">$${formatearARS(item.precioUnitario)} c/u</div>
                 </td>
                 <td>${item.cantidad}</td>
                 <td>$${formatearARS(item.subtotal)}</td>
                 <td>
-                    <button class="btn btn-sm btn-outline-danger" onclick="window.eliminarItemCarrito(${index})">❌</button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarItemCarrito(${index})">❌</button>
                 </td>
             </tr>
         `;
@@ -321,6 +337,112 @@ window.eliminarVenta = async function(idVenta) {
     }
 };
 
+// Generar y descargar ticket de venta en PDF
+window.descargarTicketPDF = async function(idVenta) {
+    try {
+        if (!window.jspdf || !window.jspdf.jsPDF) {
+            alert("No se cargó la librería jsPDF. Agregá el script en tu HTML principal.");
+            return;
+        }
+
+        const snapVenta = await getDoc(doc(db, "ventas", idVenta));
+        if (!snapVenta.exists()) {
+            alert("No se encontró la venta.");
+            return;
+        }
+
+        const venta = snapVenta.data();
+        let nombreCliente = "Consumidor final";
+
+        if (venta.idCliente) {
+            const snapCliente = await getDoc(doc(db, "clientes", venta.idCliente));
+            if (snapCliente.exists()) {
+                nombreCliente = snapCliente.data().nombre || nombreCliente;
+            }
+        }
+
+        const items = Array.isArray(venta.items) ? venta.items : [];
+        const altoTicket = Math.max(120, 75 + items.length * 8);
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ unit: "mm", format: [80, altoTicket] });
+
+        let y = 10;
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(12);
+        pdf.text("CELICITA", 40, y, { align: "center" });
+
+        y += 5;
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(8);
+        pdf.text("Ticket de Venta", 40, y, { align: "center" });
+
+        const fechaTexto = venta.fecha?.toDate
+            ? venta.fecha.toDate().toLocaleString("es-AR", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit"
+            })
+            : new Date().toLocaleString("es-AR");
+
+        y += 6;
+        pdf.text(`Fecha: ${fechaTexto}`, 5, y);
+        y += 4;
+        pdf.text(`Cliente: ${String(nombreCliente).slice(0, 28)}`, 5, y);
+        y += 4;
+        pdf.text(`Pago: ${String(venta.medioPago || "").toUpperCase()}`, 5, y);
+
+        if (venta.estadoEntrega === "pendiente_entrega" || items.some(i => i.pendienteEntrega)) {
+            y += 4;
+            pdf.setFont("helvetica", "bold");
+            pdf.text("Estado: PENDIENTE A ENTREGAR", 5, y);
+            pdf.setFont("helvetica", "normal");
+        }
+
+        y += 4;
+        pdf.line(5, y, 75, y);
+        y += 5;
+
+        pdf.setFont("helvetica", "bold");
+        pdf.text("Producto", 5, y);
+        pdf.text("Cant.", 46, y);
+        pdf.text("Subt.", 75, y, { align: "right" });
+        y += 4;
+        pdf.setFont("helvetica", "normal");
+
+        items.forEach((item) => {
+            const nombreCorto = String(item.nombre || "Producto").slice(0, 21);
+            const cant = Number(item.cantidad) || 0;
+            const sub = Number(item.subtotal) || 0;
+
+            pdf.text(nombreCorto, 5, y);
+            pdf.text(`${cant}`, 48, y);
+            pdf.text(`$${formatearARS(sub)}`, 75, y, { align: "right" });
+            y += 4.5;
+        });
+
+        y += 1;
+        pdf.line(5, y, 75, y);
+        y += 6;
+
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(10);
+        pdf.text(`TOTAL: $${formatearARS(venta.total || 0)}`, 75, y, { align: "right" });
+
+        y += 7;
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(8);
+        pdf.text("¡Gracias por su compra!", 40, y, { align: "center" });
+
+        pdf.save(`ticket-${idVenta.slice(0, 6)}.pdf`);
+    } catch (e) {
+        console.error("Error al generar PDF: ", e);
+        alert("No se pudo generar el ticket en PDF.");
+    }
+};
+
 // 4. Cargar el Registro Diario de Ventas
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
@@ -347,7 +469,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
                     : `<span class="badge bg-light text-dark border">Entregado</span>`;
 
                 const botonEntregar = esPendiente
-                    ? `<button class="btn btn-sm btn-outline-success me-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
+                    ? `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
                     : "";
 
                 tabla.innerHTML += `
@@ -364,7 +486,8 @@ export async function cargarRegistroDiario(filtro = "todos") {
                                 <small class="text-muted">Ítems: ${venta.items.length} prod.</small>
                                 <div>
                                     ${botonEntregar}
-                                    <button class="btn btn-sm btn-outline-danger" onclick="window.eliminarVenta('${docSnap.id}')">Borrar</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="window.descargarTicketPDF('${docSnap.id}')">PDF</button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarVenta('${docSnap.id}')">Borrar</button>
                                 </div>
                             </div>
                         </td>

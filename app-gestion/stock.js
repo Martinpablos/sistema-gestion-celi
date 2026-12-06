@@ -117,3 +117,8 @@ export function inicializarBuscadorStock() {
         });
     }
 };
+window.imprimirStockProductos = function() {
+    document.body.classList.add("modo-impresion-stock");
+    window.print();
+    document.body.classList.remove("modo-impresion-stock");
+};

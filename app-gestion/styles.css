@@ -124,3 +124,46 @@ body {
         display: none !important;
     }
 }
+
+@media print {
+    body.modo-impresion-stock * {
+        visibility: hidden;
+    }
+
+    body.modo-impresion-stock #stock,
+    body.modo-impresion-stock #stock * {
+        visibility: visible;
+    }
+
+    body.modo-impresion-stock #stock {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+    }
+
+    /* Ocultar buscador, botones (+, -, Ajustar, Imprimir) y controles */
+    body.modo-impresion-stock #buscadorStock,
+    body.modo-impresion-stock button,
+    body.modo-impresion-stock .btn {
+        display: none !important;
+    }
+
+    /* Ocultar columnas de precio/costo/acciones (ajustá los números según tus columnas: 3 = Costo Unit., 4 = Valor Total, 5 = Acciones) */
+    body.modo-impresion-stock #tabla-stock th:nth-child(3),
+    body.modo-impresion-stock #tabla-stock td:nth-child(3),
+    body.modo-impresion-stock #tabla-stock th:nth-child(4),
+    body.modo-impresion-stock #tabla-stock td:nth-child(4),
+    body.modo-impresion-stock #tabla-stock th:nth-child(5),
+    body.modo-impresion-stock #tabla-stock td:nth-child(5),
+    body.modo-impresion-stock table thead th:nth-child(3),
+    body.modo-impresion-stock table thead th:nth-child(4),
+    body.modo-impresion-stock table thead th:nth-child(5) {
+        display: none !important;
+    }
+
+    body.modo-impresion-stock .card {
+        box-shadow: none !important;
+        border: none !important;
+    }
+}
