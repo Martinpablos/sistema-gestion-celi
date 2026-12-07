@@ -443,7 +443,7 @@ window.descargarTicketPDF = async function(idVenta) {
     }
 };
 
-// 4. Cargar el Registro Diario de Ventas
+// 4. Cargar el Registro Diario de Ventas (con nombre del cliente)
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
     if (!tabla) return;
@@ -451,14 +451,27 @@ export async function cargarRegistroDiario(filtro = "todos") {
     tabla.innerHTML = "";
 
     try {
-        const querySnapshot = await getDocs(collection(db, "ventas"));
+        const [snapVentas, snapClientes] = await Promise.all([
+            getDocs(collection(db, "ventas")),
+            getDocs(collection(db, "clientes"))
+        ]);
 
-        querySnapshot.forEach((docSnap) => {
+        const clientesMap = {};
+        snapClientes.forEach((docCliente) => {
+            const cData = docCliente.data();
+            clientesMap[docCliente.id] = cData.nombre || "Sin nombre";
+        });
+
+        snapVentas.forEach((docSnap) => {
             const venta = docSnap.data();
             const esPendiente = venta.estadoEntrega === "pendiente_entrega" ||
                 (Array.isArray(venta.items) && venta.items.some(i => i.pendienteEntrega));
 
             if (filtro === "todos" || venta.medioPago === filtro) {
+                const nombreCliente = venta.idCliente && clientesMap[venta.idCliente]
+                    ? clientesMap[venta.idCliente]
+                    : "Consumidor final";
+
                 let badgeClass = "bg-secondary";
                 if (venta.medioPago === "efectivo") badgeClass = "bg-success";
                 if (venta.medioPago === "transferencia") badgeClass = "bg-primary";
@@ -472,18 +485,21 @@ export async function cargarRegistroDiario(filtro = "todos") {
                     ? `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
                     : "";
 
+                const cantItems = Array.isArray(venta.items) ? venta.items.length : 0;
+
                 tabla.innerHTML += `
                     <tr class="border-bottom">
                         <td class="py-2">
                             <div class="d-flex justify-content-between align-items-center">
                                 <div>
-                                    <span class="badge ${badgeClass}">${venta.medioPago.toUpperCase()}</span>
+                                    <span class="badge ${badgeClass}">${(venta.medioPago || "").toUpperCase()}</span>
                                     ${estadoBadge}
                                 </div>
                                 <span class="fw-bold text-success">$${formatearARS(venta.total)}</span>
                             </div>
+                            <div class="fw-semibold text-dark mt-1">${nombreCliente}</div>
                             <div class="d-flex justify-content-between align-items-center mt-1">
-                                <small class="text-muted">Ítems: ${venta.items.length} prod.</small>
+                                <small class="text-muted">Ítems: ${cantItems} prod.</small>
                                 <div>
                                     ${botonEntregar}
                                     <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="window.descargarTicketPDF('${docSnap.id}')">PDF</button>
