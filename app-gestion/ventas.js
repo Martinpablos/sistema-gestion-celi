@@ -312,15 +312,73 @@ export function configurarRegistroVenta() {
     });
 }
 
-// Marcar una venta/encargo como entregado
+// Marcar una venta/encargo como entregado y descontar unidades pendientes
 window.marcarComoEntregado = async function(idVenta) {
     try {
         const refVenta = doc(db, "ventas", idVenta);
-        await updateDoc(refVenta, { estadoEntrega: "entregado" });
-        cargarRegistroDiario();
+        const snapVenta = await getDoc(refVenta);
+        if (!snapVenta.exists()) return;
+
+        const venta = snapVenta.data();
+        if (venta.estadoEntrega === "entregado") return;
+
+        const itemsActualizados = Array.isArray(venta.items) ? [...venta.items] : [];
+
+        for (let i = 0; i < itemsActualizados.length; i++) {
+            const item = itemsActualizados[i];
+            const pendientes = Number(item.unidadesPendientes) || 0;
+
+            if (item.pendienteEntrega && pendientes > 0 && item.idProducto) {
+                const refReceta = doc(db, "recetas", item.idProducto);
+                const snapReceta = await getDoc(refReceta);
+
+                if (snapReceta.exists()) {
+                    const recetaData = snapReceta.data();
+
+                    // 1. Descontar unidades pendientes del producto terminado
+                    const stockActualReceta = Number(recetaData.stock) || 0;
+                    const nuevoStockReceta = Math.max(0, stockActualReceta - pendientes);
+                    await updateDoc(refReceta, { stock: nuevoStockReceta });
+
+                    // 2. Descontar materia prima proporcional a esas unidades pendientes
+                    if (Array.isArray(recetaData.ingredientes)) {
+                        for (const ing of recetaData.ingredientes) {
+                            if (ing.idInsumo && ing.idInsumo !== "no-encontrado") {
+                                const totalDescontar = (Number(ing.cantidadUsada) || 0) * pendientes;
+                                const refMateria = doc(db, "materiaPrima", ing.idInsumo);
+                                const snapMateria = await getDoc(refMateria);
+
+                                if (snapMateria.exists()) {
+                                    const materiaData = snapMateria.data();
+                                    const stockMateriaActual = Number(materiaData.stock) || 0;
+                                    const nuevoStockMateria = Math.max(0, stockMateriaActual - totalDescontar);
+                                    await updateDoc(refMateria, { stock: nuevoStockMateria });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Marcar el ítem como ya entregado
+                itemsActualizados[i] = {
+                    ...item,
+                    pendienteEntrega: false,
+                    unidadesPendientes: 0,
+                    unidadesConStock: (Number(item.unidadesConStock) || 0) + pendientes
+                };
+            }
+        }
+
+        await updateDoc(refVenta, {
+            estadoEntrega: "entregado",
+            items: itemsActualizados
+        });
+
+        await inicializarSelectsVenta();
+        await cargarRegistroDiario();
     } catch (e) {
         console.error("Error al marcar como entregado: ", e);
-        alert("No se pudo actualizar el estado de entrega.");
+        alert("No se pudo actualizar el estado de entrega ni el stock.");
     }
 };
 
