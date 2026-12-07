@@ -337,6 +337,110 @@ window.eliminarVenta = async function(idVenta) {
     }
 };
 
+// Ver el detalle completo de una venta en un modal sin descargar PDF
+window.verDetalleVenta = async function(idVenta) {
+    const contenedor = document.getElementById("contenidoDetalleVenta");
+    const footer = document.getElementById("footerDetalleVenta");
+    const modalEl = document.getElementById("modalDetalleVenta");
+
+    if (!contenedor || !modalEl) return;
+
+    contenedor.innerHTML = `<p class="text-muted mb-0">Cargando detalle...</p>`;
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    modal.show();
+
+    try {
+        const snapVenta = await getDoc(doc(db, "ventas", idVenta));
+        if (!snapVenta.exists()) {
+            contenedor.innerHTML = `<p class="text-danger mb-0">No se encontró la venta.</p>`;
+            return;
+        }
+
+        const venta = snapVenta.data();
+        let nombreCliente = "Consumidor final";
+
+        if (venta.idCliente) {
+            const snapCliente = await getDoc(doc(db, "clientes", venta.idCliente));
+            if (snapCliente.exists()) {
+                nombreCliente = snapCliente.data().nombre || nombreCliente;
+            }
+        }
+
+        const fechaTexto = venta.fecha?.toDate
+            ? venta.fecha.toDate().toLocaleString("es-AR", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit"
+            })
+            : "Sin fecha";
+
+        const esPendiente = venta.estadoEntrega === "pendiente_entrega" ||
+            (Array.isArray(venta.items) && venta.items.some(i => i.pendienteEntrega));
+
+        const items = Array.isArray(venta.items) ? venta.items : [];
+        const filasItems = items.map(item => {
+            const cant = Number(item.cantidad) || 0;
+            const unit = Number(item.precioUnitario) || 0;
+            const sub = Number(item.subtotal) || (cant * unit);
+            const listaBadge = item.tipoPrecio === "mayorista"
+                ? ` <span class="badge bg-primary">May.</span>`
+                : "";
+            const pendienteTag = item.pendienteEntrega
+                ? ` <span class="badge bg-warning text-dark">Pend: ${item.unidadesPendientes || 0}u.</span>`
+                : "";
+
+            return `
+                <tr>
+                    <td>${item.nombre || "Producto"}${listaBadge}${pendienteTag}</td>
+                    <td class="text-center">${cant}</td>
+                    <td class="text-end">$${formatearARS(unit)}</td>
+                    <td class="text-end fw-semibold">$${formatearARS(sub)}</td>
+                </tr>
+            `;
+        }).join("");
+
+        contenedor.innerHTML = `
+            <div class="mb-3 small">
+                <div><strong>Cliente:</strong> ${nombreCliente}</div>
+                <div><strong>Fecha:</strong> ${fechaTexto}</div>
+                <div><strong>Medio de pago:</strong> ${(venta.medioPago || "").toUpperCase()}</div>
+                <div><strong>Estado:</strong> ${esPendiente ? "Pendiente a entregar" : "Entregado"}</div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm align-middle mb-2">
+                    <thead>
+                        <tr>
+                            <th>Producto</th>
+                            <th class="text-center">Cant.</th>
+                            <th class="text-end">Unit.</th>
+                            <th class="text-end">Subtotal</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filasItems || `<tr><td colspan="4" class="text-muted text-center">Sin ítems</td></tr>`}
+                    </tbody>
+                </table>
+            </div>
+            <div class="d-flex justify-content-between align-items-center border-top pt-2">
+                <span class="fw-bold">Total</span>
+                <span class="fs-5 fw-bold text-success">$${formatearARS(venta.total || 0)}</span>
+            </div>
+        `;
+
+        if (footer) {
+            footer.innerHTML = `
+                <button type="button" class="btn btn-outline-secondary" onclick="window.descargarTicketPDF('${idVenta}')">Descargar PDF</button>
+                <button type="button" class="btn btn-dark" data-bs-dismiss="modal">Cerrar</button>
+            `;
+        }
+    } catch (e) {
+        console.error("Error al obtener detalle de venta:", e);
+        contenedor.innerHTML = `<p class="text-danger mb-0">Error al cargar el detalle de la venta.</p>`;
+    }
+};
+
 // Generar y descargar ticket de venta en PDF
 window.descargarTicketPDF = async function(idVenta) {
     try {
@@ -443,7 +547,7 @@ window.descargarTicketPDF = async function(idVenta) {
     }
 };
 
-// 4. Cargar el Registro Diario de Ventas (con nombre del cliente)
+// 4. Cargar el Registro Diario de Ventas (con nombre del cliente y botón Ver)
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
     if (!tabla) return;
@@ -502,6 +606,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
                                 <small class="text-muted">Ítems: ${cantItems} prod.</small>
                                 <div>
                                     ${botonEntregar}
+                                    <button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="window.verDetalleVenta('${docSnap.id}')">Ver</button>
                                     <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="window.descargarTicketPDF('${docSnap.id}')">PDF</button>
                                     <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarVenta('${docSnap.id}')">Borrar</button>
                                 </div>
