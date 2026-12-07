@@ -1,5 +1,5 @@
 import { db } from "./app.js";
-import { collection, getDocs, addDoc, doc, deleteDoc, Timestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+import { collection, getDocs, addDoc, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 // 1. Cargar Gastos, Ventas y Calcular Balance Financiero con Filtro de Mes
 export async function cargarBalanceYGastos() {
@@ -8,25 +8,23 @@ export async function cargarBalanceYGastos() {
 
     tablaGastos.innerHTML = "";
 
-    // Obtenemos el valor del input mes (ej: "2026-11"). Si no está seleccionado, usamos el mes actual.
     const inputFiltroMes = document.getElementById("filtroMesBalance");
     let anioSeleccionado, mesSeleccionado;
 
     if (inputFiltroMes && inputFiltroMes.value) {
         const partes = inputFiltroMes.value.split("-");
         anioSeleccionado = Number(partes[0]);
-        mesSeleccionado = Number(partes[1]) - 1; // Los meses en JS van de 0 a 11
+        mesSeleccionado = Number(partes[1]) - 1;
     } else {
         const ahoraFiltro = new Date();
         anioSeleccionado = ahoraFiltro.getFullYear();
         mesSeleccionado = ahoraFiltro.getMonth();
         if (inputFiltroMes) {
-            inputFiltroMes.value = `${anioSeleccionado}-${String(mesSeleccionado + 1).padStart(2, '0')}`;
+            inputFiltroMes.value = `${anioSeleccionado}-${String(mesSeleccionado + 1).padStart(2, "0")}`;
         }
     }
 
     try {
-        // A. Obtener y Filtrar Gastos por el Mes Seleccionado
         const snapGastos = await getDocs(collection(db, "gastos"));
         let totalGastosMes = 0;
 
@@ -39,20 +37,21 @@ export async function cargarBalanceYGastos() {
             let fechaStr = "Hoy";
 
             if (g.fecha) {
-                if (typeof g.fecha.toDate === 'function') {
+                if (typeof g.fecha.toDate === "function") {
                     fechaGastoObj = g.fecha.toDate();
-                    fechaStr = fechaGastoObj.toLocaleDateString();
-                } else {
-                    const partes = g.fecha.split('-');
+                    fechaStr = fechaGastoObj.toLocaleDateString("es-AR");
+                } else if (typeof g.fecha === "string") {
+                    const partes = g.fecha.split("-");
                     if (partes.length === 3) {
-                        fechaGastoObj = new Date(partes[0], partes[1] - 1, partes[2]);
+                        fechaGastoObj = new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
                         fechaStr = `${partes[2]}/${partes[1]}/${partes[0]}`;
                     }
                 }
             }
 
-            // Filtrar gasto si pertenece al mes y año seleccionado
-            const esDelMes = fechaGastoObj.getMonth() === mesSeleccionado && fechaGastoObj.getFullYear() === anioSeleccionado;
+            const esDelMes =
+                fechaGastoObj.getMonth() === mesSeleccionado &&
+                fechaGastoObj.getFullYear() === anioSeleccionado;
 
             if (esDelMes) {
                 totalGastosMes += monto;
@@ -63,21 +62,20 @@ export async function cargarBalanceYGastos() {
                         <td><span class="badge bg-secondary">${g.categoria || "varios"}</span></td>
                         <td class="text-danger fw-bold">-$${monto.toFixed(2)}</td>
                         <td>
-                            <button class="btn btn-sm btn-outline-danger" onclick="window.eliminarGasto('${id}')">🗑️</button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarGasto('${id}')">🗑️</button>
                         </td>
                     </tr>
                 `;
             }
         });
 
-        // B. Obtener Ventas para calcular Diaria, Semanal, Mensual Total y Ganancia Neta
         const snapVentas = await getDocs(collection(db, "ventas"));
         let ventaDiaria = 0;
         let ventaSemanal = 0;
         let ventaMensualTotal = 0;
 
         const ahora = new Date();
-        ahora.setHours(0,0,0,0);
+        ahora.setHours(0, 0, 0, 0);
 
         const hace7Dias = new Date();
         hace7Dias.setDate(hace7Dias.getDate() - 7);
@@ -85,31 +83,29 @@ export async function cargarBalanceYGastos() {
         snapVentas.forEach((docSnap) => {
             const v = docSnap.data();
             const totalVenta = Number(v.total) || 0;
-            
-            if (v.fecha) {
+
+            if (v.fecha && typeof v.fecha.toDate === "function") {
                 const fechaVenta = v.fecha.toDate();
-                
-                // Venta del Mes Seleccionado en el filtro
-                if (fechaVenta.getMonth() === mesSeleccionado && fechaVenta.getFullYear() === anioSeleccionado) {
+
+                if (
+                    fechaVenta.getMonth() === mesSeleccionado &&
+                    fechaVenta.getFullYear() === anioSeleccionado
+                ) {
                     ventaMensualTotal += totalVenta;
                 }
 
-                // Venta Semanal (últimos 7 días)
                 if (fechaVenta >= hace7Dias) {
                     ventaSemanal += totalVenta;
                 }
 
-                // Venta Diaria (hoy)
                 if (fechaVenta >= ahora) {
                     ventaDiaria += totalVenta;
                 }
             }
         });
 
-        // C. Calcular Ganancia Neta Mensual (Ventas Totales del Mes - Gastos Totales del Mes)
         const gananciaMensualNeta = ventaMensualTotal - totalGastosMes;
 
-        // D. Renderizar en las tarjetas de la interfaz (asegurate de tener los IDs en tu HTML)
         const elDiaria = document.getElementById("ventaDiaria") || document.getElementById("gananciaDiaria");
         const elSemanal = document.getElementById("ventaSemanal") || document.getElementById("gananciaSemanal");
         const elVentaMensual = document.getElementById("ventaMensualTotal");
@@ -119,72 +115,114 @@ export async function cargarBalanceYGastos() {
         if (elSemanal) elSemanal.textContent = `$${ventaSemanal.toFixed(2)}`;
         if (elVentaMensual) elVentaMensual.textContent = `$${ventaMensualTotal.toFixed(2)}`;
         if (elGananciaMensual) elGananciaMensual.textContent = `$${gananciaMensualNeta.toFixed(2)}`;
-
     } catch (e) {
         console.error("Error al calcular el balance financiero: ", e);
     }
 }
 
-// 2. Guardar nuevo gasto con fecha seleccionada
-document.addEventListener("DOMContentLoaded", () => {
-    const formGasto = document.getElementById("formGasto");
-    
-    const inputFecha = document.getElementById("fechaGasto");
-    if (inputFecha && !inputFecha.value) {
-        const hoy = new Date().toISOString().split('T')[0];
-        inputFecha.value = hoy;
+// Función para guardar el gasto
+async function guardarNuevoGasto(e) {
+    if (e) e.preventDefault();
+
+    const conceptoEl = document.getElementById("conceptoGasto");
+    const categoriaEl = document.getElementById("categoriaGasto");
+    const montoEl = document.getElementById("montoGasto");
+    const fechaEl = document.getElementById("fechaGasto");
+
+    const concepto = conceptoEl ? conceptoEl.value.trim() : "";
+    const categoria = categoriaEl ? categoriaEl.value : "varios";
+    const monto = montoEl ? Number(montoEl.value) : 0;
+    const fechaSeleccionada =
+        fechaEl && fechaEl.value
+            ? fechaEl.value
+            : new Date().toISOString().split("T")[0];
+
+    if (!concepto) {
+        alert("Ingresá un concepto para el gasto.");
+        return;
     }
 
-    // Inicializar selector de mes al cargar si existe (¡Acá queda registrado de forma limpia!)
+    if (isNaN(monto) || monto <= 0) {
+        alert("Ingresá un monto mayor a 0.");
+        return;
+    }
+
+    try {
+        await addDoc(collection(db, "gastos"), {
+            concepto,
+            categoria,
+            monto,
+            fecha: fechaSeleccionada
+        });
+
+        const formGasto = document.getElementById("formGasto");
+        if (formGasto) formGasto.reset();
+
+        if (fechaEl) {
+            fechaEl.value = new Date().toISOString().split("T")[0];
+        }
+
+        const modalElement = document.getElementById("modalGasto");
+        if (modalElement && window.bootstrap?.Modal) {
+            const instancia = window.bootstrap.Modal.getOrCreateInstance(modalElement);
+            instancia.hide();
+        }
+
+        await cargarBalanceYGastos();
+    } catch (err) {
+        console.error("Error al registrar gasto: ", err);
+        alert("No se pudo guardar el gasto. Revisá la consola.");
+    }
+}
+
+// 2. Inicializar eventos del formulario y filtro de mes
+export function configurarBalanceYGastos() {
+    const formGasto = document.getElementById("formGasto");
+    const inputFecha = document.getElementById("fechaGasto");
     const inputFiltroMes = document.getElementById("filtroMesBalance");
-    if (inputFiltroMes) {
+
+    if (inputFecha && !inputFecha.value) {
+        inputFecha.value = new Date().toISOString().split("T")[0];
+    }
+
+    if (inputFiltroMes && !inputFiltroMes.dataset.listenerAttached) {
+        inputFiltroMes.dataset.listenerAttached = "true";
         inputFiltroMes.addEventListener("change", () => {
             cargarBalanceYGastos();
         });
     }
 
-    if (formGasto) {
-        formGasto.addEventListener("submit", async (e) => {
-            e.preventDefault();
+    if (formGasto && !formGasto.dataset.listenerAttached) {
+        formGasto.dataset.listenerAttached = "true";
+        formGasto.addEventListener("submit", guardarNuevoGasto);
 
-            const concepto = document.getElementById("conceptoGasto").value;
-            const categoria = document.getElementById("categoriaGasto").value;
-            const monto = Number(document.getElementById("montoGasto").value) || 0;
-            const fechaSeleccionada = document.getElementById("fechaGasto").value;
-
-            try {
-                await addDoc(collection(db, "gastos"), {
-                    concepto,
-                    categoria,
-                    monto,
-                    fecha: fechaSeleccionada
-                });
-
-                formGasto.reset();
-                
-                if (inputFecha) {
-                    inputFecha.value = new Date().toISOString().split('T')[0];
+        // Si hay un botón submit dentro o con id btnGuardarGasto, lo respaldamos
+        const btnGuardar = formGasto.querySelector('[type="submit"]') || document.getElementById("btnGuardarGasto");
+        if (btnGuardar) {
+            btnGuardar.addEventListener("click", (ev) => {
+                if (formGasto.checkValidity()) {
+                    guardarNuevoGasto(ev);
+                } else {
+                    formGasto.reportValidity();
                 }
-
-                const modalElement = document.getElementById("modalGasto");
-                if (modalElement) {
-                    bootstrap.Modal.getInstance(modalElement).hide();
-                }
-
-                cargarBalanceYGastos();
-            } catch (e) {
-                console.error("Error al registrar gasto: ", e);
-            }
-        });
+            });
+        }
     }
-});
+}
+
+// Ejecutar automáticamente al cargar el módulo
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", configurarBalanceYGastos);
+} else {
+    configurarBalanceYGastos();
+}
 
 // 3. Eliminar gasto
 window.eliminarGasto = async function(id) {
     if (confirm("¿Estás seguro de que querés eliminar este gasto?")) {
         try {
             await deleteDoc(doc(db, "gastos", id));
-            cargarBalanceYGastos();
+            await cargarBalanceYGastos();
         } catch (e) {
             console.error("Error al eliminar gasto: ", e);
         }
