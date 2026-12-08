@@ -140,30 +140,44 @@ body {
         left: 0;
         top: 0;
         width: 100%;
+        margin: 0 !important;
+        padding: 16px !important;
     }
 
-    /* Ocultar buscador, botones (+, -, Ajustar, Imprimir) y controles */
+    /* Asegurar que la columna 1 (Producto) y columna 2 (Stock) se vean completas */
+    body.modo-impresion-stock #tabla-stock th:nth-child(1),
+    body.modo-impresion-stock #tabla-stock td:nth-child(1),
+    body.modo-impresion-stock #tabla-stock th:nth-child(2),
+    body.modo-impresion-stock #tabla-stock td:nth-child(2),
+    body.modo-impresion-stock table thead th:nth-child(1),
+    body.modo-impresion-stock table thead th:nth-child(2),
+    body.modo-impresion-stock table tbody td:nth-child(1),
+    body.modo-impresion-stock table tbody td:nth-child(2) {
+        display: table-cell !important;
+        visibility: visible !important;
+    }
+
+    /* Ocultar columnas 3 en adelante (costo, valor total, acciones, etc.) */
+    body.modo-impresion-stock #tabla-stock th:nth-child(n+3),
+    body.modo-impresion-stock #tabla-stock td:nth-child(n+3),
+    body.modo-impresion-stock table thead th:nth-child(n+3),
+    body.modo-impresion-stock table tbody td:nth-child(n+3) {
+        display: none !important;
+    }
+
+    /* Ocultar botones (+, -, Ajustar, Imprimir), buscador e inputs/selects */
     body.modo-impresion-stock #buscadorStock,
     body.modo-impresion-stock button,
-    body.modo-impresion-stock .btn {
+    body.modo-impresion-stock .btn,
+    body.modo-impresion-stock input,
+    body.modo-impresion-stock select {
         display: none !important;
     }
 
-    /* Ocultar columnas de precio/costo/acciones (ajustá los números según tus columnas: 3 = Costo Unit., 4 = Valor Total, 5 = Acciones) */
-    body.modo-impresion-stock #tabla-stock th:nth-child(3),
-    body.modo-impresion-stock #tabla-stock td:nth-child(3),
-    body.modo-impresion-stock #tabla-stock th:nth-child(4),
-    body.modo-impresion-stock #tabla-stock td:nth-child(4),
-    body.modo-impresion-stock #tabla-stock th:nth-child(5),
-    body.modo-impresion-stock #tabla-stock td:nth-child(5),
-    body.modo-impresion-stock table thead th:nth-child(3),
-    body.modo-impresion-stock table thead th:nth-child(4),
-    body.modo-impresion-stock table thead th:nth-child(5) {
-        display: none !important;
-    }
-
-    body.modo-impresion-stock .card {
+    body.modo-impresion-stock .card,
+    body.modo-impresion-stock .custom-card {
         box-shadow: none !important;
         border: none !important;
+        background-color: #ffffff !important;
     }
 }
