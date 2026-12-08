@@ -25,18 +25,18 @@ export async function cargarClientes() {
         listaClientes.forEach((c) => {
             const deudaNum = Number(c.deuda) || 0;
             const nombreSeguro = (c.nombre || "").replace(/'/g, "\\'");
-
+                
             tabla.innerHTML += `
                 <tr>
+                    <td>${c.nombre || ""}</td>
+                    <td>${c.dni || "S/N"}</td>
+                    <td>${c.telefono || "-"}</td>
+                    <td>$${deudaNum.toFixed(2)}</td>
                     <td>
                         <button type="button" class="btn btn-sm btn-outline-success me-1" onclick="abrirModalPago('${c.id}', '${nombreSeguro}', ${deudaNum})">💵 Pagar</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="editarCliente('${c.id}')">Editar</button>
                         <button type="button" class="btn btn-sm btn-outline-danger" onclick="eliminarCliente('${c.id}')">Eliminar</button>
                     </td>
-                    <td>${c.nombre || ""}</td>
-                    <td>${c.dni || "S/N"}</td>
-                    <td>${c.telefono || "-"}</td>
-                    <td>$${deudaNum.toFixed(2)}</td>
                 </tr>
             `;
         });
