@@ -14,6 +14,19 @@ function formatearARS(numero) {
     return (Number(numero) || 0).toLocaleString("es-AR");
 }
 
+function obtenerTimestampVenta(venta) {
+    if (typeof venta.ordenCreacion === "number") {
+        return venta.ordenCreacion;
+    }
+    if (venta.fecha && typeof venta.fecha.toMillis === "function") {
+        return venta.fecha.toMillis();
+    }
+    if (venta.fecha && typeof venta.fecha.toDate === "function") {
+        return venta.fecha.toDate().getTime();
+    }
+    return 0;
+}
+
 // 1. Cargar los selects de Clientes y Productos en la pantalla de ventas
 export async function inicializarSelectsVenta() {
     const selectCliente = document.getElementById("selectCliente");
@@ -230,13 +243,14 @@ export function configurarRegistroVenta() {
         const estadoEntrega = tienePendientes ? "pendiente_entrega" : "entregado";
 
         try {
-            // A. Registrar la venta en la colección "ventas"
+            // A. Registrar la venta en la colección "ventas" con orden de carga exacto
             await addDoc(collection(db, "ventas"), {
                 idCliente,
                 items: carrito,
                 total: totalVenta,
                 medioPago,
                 estadoEntrega,
+                ordenCreacion: Date.now(),
                 fecha: serverTimestamp()
             });
 
@@ -605,7 +619,7 @@ window.descargarTicketPDF = async function(idVenta) {
     }
 };
 
-// 4. Cargar el Registro Diario de Ventas (con nombre del cliente y botón Ver)
+// 4. Cargar el Registro Diario de Ventas (ordenado en el orden de carga)
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
     if (!tabla) return;
@@ -624,55 +638,67 @@ export async function cargarRegistroDiario(filtro = "todos") {
             clientesMap[docCliente.id] = cData.nombre || "Sin nombre";
         });
 
+        const ventasFiltradas = [];
         snapVentas.forEach((docSnap) => {
             const venta = docSnap.data();
+            if (filtro === "todos" || venta.medioPago === filtro) {
+                ventasFiltradas.push({
+                    id: docSnap.id,
+                    ...venta,
+                    _ts: obtenerTimestampVenta(venta)
+                });
+            }
+        });
+
+        // Ordenar en el orden exacto en que se fueron cargando (más antigua primero, última al final)
+        ventasFiltradas.sort((a, b) => a._ts - b._ts);
+
+        ventasFiltradas.forEach((venta) => {
             const esPendiente = venta.estadoEntrega === "pendiente_entrega" ||
                 (Array.isArray(venta.items) && venta.items.some(i => i.pendienteEntrega));
 
-            if (filtro === "todos" || venta.medioPago === filtro) {
-                const nombreCliente = venta.idCliente && clientesMap[venta.idCliente]
-                    ? clientesMap[venta.idCliente]
-                    : "Consumidor final";
+            const nombreCliente = venta.idCliente && clientesMap[venta.idCliente]
+                ? clientesMap[venta.idCliente]
+                : "Consumidor final";
 
-                let badgeClass = "bg-secondary";
-                if (venta.medioPago === "efectivo") badgeClass = "bg-success";
-                if (venta.medioPago === "transferencia") badgeClass = "bg-primary";
-                if (venta.medioPago === "cuenta_corriente") badgeClass = "bg-danger";
+            let badgeClass = "bg-secondary";
+            if (venta.medioPago === "efectivo") badgeClass = "bg-success";
+            if (venta.medioPago === "transferencia") badgeClass = "bg-primary";
+            if (venta.medioPago === "cuenta_corriente") badgeClass = "bg-danger";
 
-                const estadoBadge = esPendiente
-                    ? `<span class="badge bg-warning text-dark">Pendiente a entregar</span>`
-                    : `<span class="badge bg-light text-dark border">Entregado</span>`;
+            const estadoBadge = esPendiente
+                ? `<span class="badge bg-warning text-dark">Pendiente a entregar</span>`
+                : `<span class="badge bg-light text-dark border">Entregado</span>`;
 
-                const botonEntregar = esPendiente
-                    ? `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="window.marcarComoEntregado('${docSnap.id}')">Marcar entregado</button>`
-                    : "";
+            const botonEntregar = esPendiente
+                ? `<button type="button" class="btn btn-sm btn-outline-success me-1" onclick="window.marcarComoEntregado('${venta.id}')">Marcar entregado</button>`
+                : "";
 
-                const cantItems = Array.isArray(venta.items) ? venta.items.length : 0;
+            const cantItems = Array.isArray(venta.items) ? venta.items.length : 0;
 
-                tabla.innerHTML += `
-                    <tr class="border-bottom">
-                        <td class="py-2">
-                            <div class="d-flex justify-content-between align-items-center">
-                                <div>
-                                    <span class="badge ${badgeClass}">${(venta.medioPago || "").toUpperCase()}</span>
-                                    ${estadoBadge}
-                                </div>
-                                <span class="fw-bold text-success">$${formatearARS(venta.total)}</span>
+            tabla.innerHTML += `
+                <tr class="border-bottom">
+                    <td class="py-2">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <span class="badge ${badgeClass}">${(venta.medioPago || "").toUpperCase()}</span>
+                                ${estadoBadge}
                             </div>
-                            <div class="fw-semibold text-dark mt-1">${nombreCliente}</div>
-                            <div class="d-flex justify-content-between align-items-center mt-1">
-                                <small class="text-muted">Ítems: ${cantItems} prod.</small>
-                                <div>
-                                    ${botonEntregar}
-                                    <button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="window.verDetalleVenta('${docSnap.id}')">Ver</button>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="window.descargarTicketPDF('${docSnap.id}')">PDF</button>
-                                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarVenta('${docSnap.id}')">Borrar</button>
-                                </div>
+                            <span class="fw-bold text-success">$${formatearARS(venta.total)}</span>
+                        </div>
+                        <div class="fw-semibold text-dark mt-1">${nombreCliente}</div>
+                        <div class="d-flex justify-content-between align-items-center mt-1">
+                            <small class="text-muted">Ítems: ${cantItems} prod.</small>
+                            <div>
+                                ${botonEntregar}
+                                <button type="button" class="btn btn-sm btn-outline-dark me-1" onclick="window.verDetalleVenta('${venta.id}')">Ver</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary me-1" onclick="window.descargarTicketPDF('${venta.id}')">PDF</button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarVenta('${venta.id}')">Borrar</button>
                             </div>
-                        </td>
-                    </tr>
-                `;
-            }
+                        </div>
+                    </td>
+                </tr>
+            `;
         });
     } catch (e) {
         console.error("Error al cargar registro diario: ", e);
