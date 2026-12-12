@@ -619,7 +619,7 @@ window.descargarTicketPDF = async function(idVenta) {
     }
 };
 
-// 4. Cargar el Registro Diario de Ventas (ordenado en el orden de carga)
+// 4. Cargar el Registro Diario de Ventas (más reciente primero, de arriba hacia abajo)
 export async function cargarRegistroDiario(filtro = "todos") {
     const tabla = document.getElementById("tabla-registro-diario");
     if (!tabla) return;
@@ -650,8 +650,8 @@ export async function cargarRegistroDiario(filtro = "todos") {
             }
         });
 
-        // Ordenar en el orden exacto en que se fueron cargando (más antigua primero, última al final)
-        ventasFiltradas.sort((a, b) => a._ts - b._ts);
+        // Ordenar de arriba hacia abajo: la última venta cargada aparece primera
+        ventasFiltradas.sort((a, b) => b._ts - a._ts);
 
         ventasFiltradas.forEach((venta) => {
             const esPendiente = venta.estadoEntrega === "pendiente_entrega" ||
