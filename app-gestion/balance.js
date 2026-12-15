@@ -24,6 +24,16 @@ function obtenerFechaReal(registro) {
     return null;
 }
 
+function obtenerTimestampGasto(gasto, fechaGastoObj) {
+    if (typeof gasto?.ordenCreacion === "number") {
+        return gasto.ordenCreacion;
+    }
+    if (fechaGastoObj instanceof Date && !Number.isNaN(fechaGastoObj.getTime())) {
+        return fechaGastoObj.getTime();
+    }
+    return 0;
+}
+
 function obtenerInicioSemanaLunes(referencia = new Date()) {
     const inicio = new Date(referencia.getFullYear(), referencia.getMonth(), referencia.getDate(), 0, 0, 0, 0);
     const diaSemana = inicio.getDay(); // 0 = domingo, 1 = lunes ... 6 = sábado
@@ -129,6 +139,7 @@ export async function cargarBalanceYGastos() {
         let totalGastosMes = 0;
         let gastosHoy = 0;
         let gastosSemana = 0;
+        const gastosDelMes = [];
 
         snapGastos.forEach((docSnap) => {
             const g = docSnap.data();
@@ -161,18 +172,32 @@ export async function cargarBalanceYGastos() {
                 infoDia.gastos += monto;
                 movimientosPorDia.set(diaNum, infoDia);
 
-                tablaGastos.innerHTML += `
-                    <tr>
-                        <td>${fechaStr}</td>
-                        <td><strong>${g.concepto || "Sin concepto"}</strong></td>
-                        <td><span class="badge bg-secondary">${g.categoria || "varios"}</span></td>
-                        <td class="text-danger fw-bold">-$${monto.toFixed(2)}</td>
-                        <td>
-                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarGasto('${id}')">🗑️</button>
-                        </td>
-                    </tr>
-                `;
+                gastosDelMes.push({
+                    id,
+                    concepto: g.concepto || "Sin concepto",
+                    categoria: g.categoria || "varios",
+                    monto,
+                    fechaStr,
+                    _ts: obtenerTimestampGasto(g, fechaGastoObj)
+                });
             }
+        });
+
+        // Ordenar gastos del mes por fecha/orden de registro (más reciente primero)
+        gastosDelMes.sort((a, b) => b._ts - a._ts);
+
+        gastosDelMes.forEach((gasto) => {
+            tablaGastos.innerHTML += `
+                <tr>
+                    <td>${gasto.fechaStr}</td>
+                    <td><strong>${gasto.concepto}</strong></td>
+                    <td><span class="badge bg-secondary">${gasto.categoria}</span></td>
+                    <td class="text-danger fw-bold">-$${gasto.monto.toFixed(2)}</td>
+                    <td>
+                        <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.eliminarGasto('${gasto.id}')">🗑️</button>
+                    </td>
+                </tr>
+            `;
         });
 
         const snapVentas = await getDocs(collection(db, "ventas"));
@@ -290,7 +315,8 @@ async function guardarNuevoGasto(e) {
             concepto,
             categoria,
             monto,
-            fecha: fechaSeleccionada
+            fecha: fechaSeleccionada,
+            ordenCreacion: Date.now()
         });
 
         const formGasto = document.getElementById("formGasto");

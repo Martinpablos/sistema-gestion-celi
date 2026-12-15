@@ -482,9 +482,6 @@ window.eliminarVenta = async function(idVenta) {
                     }
                 }
             }
-
-            // Si la venta fue en cuenta corriente y querés revertir también la deuda al borrar:
-            // if (venta.medioPago === "cuenta_corriente" && venta.idCliente) { ... }
         }
 
         await deleteDoc(refVenta);
@@ -600,7 +597,7 @@ window.verDetalleVenta = async function(idVenta) {
     }
 };
 
-// Generar y descargar ticket de venta en PDF
+// Generar y descargar ticket de venta en PDF (incluyendo precio unitario y subtotal)
 window.descargarTicketPDF = async function(idVenta) {
     try {
         if (!window.jspdf || !window.jspdf.jsPDF) {
@@ -625,7 +622,7 @@ window.descargarTicketPDF = async function(idVenta) {
         }
 
         const items = Array.isArray(venta.items) ? venta.items : [];
-        const altoTicket = Math.max(120, 75 + items.length * 8);
+        const altoTicket = Math.max(125, 78 + items.length * 10);
 
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ unit: "mm", format: [80, altoTicket] });
@@ -669,19 +666,23 @@ window.descargarTicketPDF = async function(idVenta) {
         y += 5;
 
         pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(7.5);
         pdf.text("Producto", 5, y);
-        pdf.text("Cant.", 46, y);
+        pdf.text("Cant.", 36, y, { align: "right" });
+        pdf.text("Unit.", 55, y, { align: "right" });
         pdf.text("Subt.", 75, y, { align: "right" });
         y += 4;
         pdf.setFont("helvetica", "normal");
 
         items.forEach((item) => {
-            const nombreCorto = String(item.nombre || "Producto").slice(0, 21);
+            const nombreCorto = String(item.nombre || "Producto").slice(0, 17);
             const cant = Number(item.cantidad) || 0;
-            const sub = Number(item.subtotal) || 0;
+            const unit = Number(item.precioUnitario) || 0;
+            const sub = Number(item.subtotal) || (cant * unit);
 
             pdf.text(nombreCorto, 5, y);
-            pdf.text(`${cant}`, 48, y);
+            pdf.text(`${cant}`, 36, y, { align: "right" });
+            pdf.text(`$${formatearARS(unit)}`, 55, y, { align: "right" });
             pdf.text(`$${formatearARS(sub)}`, 75, y, { align: "right" });
             y += 4.5;
         });
