@@ -404,30 +404,19 @@
                         <div class="card custom-card p-3 shadow-sm">
                             <h5 class="card-title text-center mb-3">Registro Diario</h5>
                         
-                            <!-- Pestañas de filtrado rápido -->
-                            <ul class="nav nav-pills nav-fill gap-1 mb-3" id="pills-tab" role="tablist">
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link active btn-sm" data-filtro="todos">General</button>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link btn-sm" data-filtro="efectivo">Contado</button>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link btn-sm" data-filtro="transferencia">Transf.</button>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link btn-sm" data-filtro="tarjeta_debito">Débito</button>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link btn-sm" data-filtro="tarjeta_credito">Crédito</button>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link btn-sm" data-filtro="qr">QR</button>
-                                </li>
-                                <li class="nav-item" role="presentation">
-                                    <button type="button" class="nav-link btn-sm text-danger" data-filtro="cuenta_corriente">Fiado</button>
-                                </li>
-                            </ul>
+                            <!-- Desplegable de filtrado por medio de pago -->
+                            <div class="mb-3">
+                                <label for="filtroMedioPago" class="form-label small text-muted mb-1">Filtrar por medio de pago</label>
+                                <select id="filtroMedioPago" class="form-select form-select-sm">
+                                    <option value="todos">Todos los medios (General)</option>
+                                    <option value="efectivo">Efectivo (Contado)</option>
+                                    <option value="transferencia">Transferencia</option>
+                                    <option value="tarjeta_debito">Tarjeta de Débito</option>
+                                    <option value="tarjeta_credito">Tarjeta de Crédito</option>
+                                    <option value="qr">QR</option>
+                                    <option value="cuenta_corriente">Cuenta Corriente (Fiado)</option>
+                                </select>
+                            </div>
                         
                             <!-- Resumen por medio de pago -->
                             <div id="resumenMediosPago" class="mb-3"></div>

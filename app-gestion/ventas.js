@@ -834,14 +834,25 @@ export async function cargarRegistroDiario(filtro = "todos") {
     }
 }
 
-// 5. Configurar los botones de filtro del registro diario
+// 5. Configurar el desplegable (y botones opcionales) de filtro del registro diario
 export function inicializarFiltrosRegistro() {
+    const selectFiltro = document.getElementById("filtroMedioPago");
+    if (selectFiltro && !selectFiltro.dataset.listenerAttached) {
+        selectFiltro.dataset.listenerAttached = "true";
+        selectFiltro.addEventListener("change", (e) => {
+            cargarRegistroDiario(e.target.value);
+        });
+    }
+
     const botonesFiltro = document.querySelectorAll("[data-filtro]");
     botonesFiltro.forEach(btn => {
+        if (btn.dataset.listenerAttached) return;
+        btn.dataset.listenerAttached = "true";
         btn.addEventListener("click", (e) => {
             botonesFiltro.forEach(b => b.classList.remove("active"));
             e.target.classList.add("active");
             const filtro = e.target.getAttribute("data-filtro");
+            if (selectFiltro) selectFiltro.value = filtro;
             cargarRegistroDiario(filtro);
         });
     });
