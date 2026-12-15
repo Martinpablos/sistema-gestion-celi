@@ -3,6 +3,31 @@ import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, getDoc, serverT
 
 let carrito = [];
 
+const MEDIOS_PAGO_LABELS = {
+    efectivo: "EFECTIVO",
+    transferencia: "TRANSFERENCIA",
+    cuenta_corriente: "CUENTA CORRIENTE",
+    tarjeta_debito: "TARJETA DE DÉBITO",
+    tarjeta_credito: "TARJETA DE CRÉDITO",
+    qr: "QR"
+};
+
+function formatearMedioPago(medioPago) {
+    const clave = String(medioPago || "").toLowerCase().trim();
+    return MEDIOS_PAGO_LABELS[clave] || clave.replace(/_/g, " ").toUpperCase();
+}
+
+function obtenerBadgeMedioPago(medioPago) {
+    const clave = String(medioPago || "").toLowerCase().trim();
+    if (clave === "efectivo") return "bg-success";
+    if (clave === "transferencia") return "bg-primary";
+    if (clave === "cuenta_corriente") return "bg-danger";
+    if (clave === "tarjeta_debito") return "bg-info text-dark";
+    if (clave === "tarjeta_credito") return "bg-dark";
+    if (clave === "qr") return "bg-warning text-dark";
+    return "bg-secondary";
+}
+
 // Redondea siempre hacia arriba de a $100
 function redondearPrecio(precio) {
     const monto = Number(precio) || 0;
@@ -396,16 +421,78 @@ window.marcarComoEntregado = async function(idVenta) {
     }
 };
 
-// Borrar una venta cargada por error
+// Borrar/cancelar una venta y devolver al stock los productos e insumos descontados
 window.eliminarVenta = async function(idVenta) {
-    if (!confirm("¿Estás seguro de que querés borrar esta venta?")) return;
+    if (!confirm("¿Estás seguro de que querés cancelar/borrar esta venta? Se devolverá el stock descontado.")) return;
 
     try {
-        await deleteDoc(doc(db, "ventas", idVenta));
-        cargarRegistroDiario();
+        const refVenta = doc(db, "ventas", idVenta);
+        const snapVenta = await getDoc(refVenta);
+
+        if (snapVenta.exists()) {
+            const venta = snapVenta.data();
+            const items = Array.isArray(venta.items) ? venta.items : [];
+
+            for (const item of items) {
+                if (!item.idProducto) continue;
+
+                // Cuántas unidades de este ítem habían salido efectivamente del stock
+                let unidadesADevolver = 0;
+                if (venta.estadoEntrega === "entregado" && !item.pendienteEntrega) {
+                    unidadesADevolver = Number(item.cantidad) || 0;
+                } else if (item.unidadesConStock !== undefined) {
+                    unidadesADevolver = Number(item.unidadesConStock) || 0;
+                } else {
+                    const cantTotal = Number(item.cantidad) || 0;
+                    const cantPend = Number(item.unidadesPendientes) || 0;
+                    unidadesADevolver = Math.max(0, cantTotal - cantPend);
+                }
+
+                if (unidadesADevolver <= 0) continue;
+
+                const refReceta = doc(db, "recetas", item.idProducto);
+                const snapReceta = await getDoc(refReceta);
+
+                if (snapReceta.exists()) {
+                    const recetaData = snapReceta.data();
+
+                    // 1. Devolver stock del producto terminado
+                    const stockActualReceta = Number(recetaData.stock) || 0;
+                    await updateDoc(refReceta, {
+                        stock: stockActualReceta + unidadesADevolver
+                    });
+
+                    // 2. Devolver stock proporcional de cada materia prima utilizada
+                    if (Array.isArray(recetaData.ingredientes)) {
+                        for (const ing of recetaData.ingredientes) {
+                            if (ing.idInsumo && ing.idInsumo !== "no-encontrado") {
+                                const totalDevolver = (Number(ing.cantidadUsada) || 0) * unidadesADevolver;
+                                const refMateria = doc(db, "materiaPrima", ing.idInsumo);
+                                const snapMateria = await getDoc(refMateria);
+
+                                if (snapMateria.exists()) {
+                                    const materiaData = snapMateria.data();
+                                    const stockMateriaActual = Number(materiaData.stock) || 0;
+                                    await updateDoc(refMateria, {
+                                        stock: stockMateriaActual + totalDevolver
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Si la venta fue en cuenta corriente y querés revertir también la deuda al borrar:
+            // if (venta.medioPago === "cuenta_corriente" && venta.idCliente) { ... }
+        }
+
+        await deleteDoc(refVenta);
+        await inicializarSelectsVenta();
+        await cargarRegistroDiario();
     } catch (e) {
         console.error("Error al borrar la venta: ", e);
-        alert("No se pudo borrar la venta.");
+        alert("No se pudo borrar la venta ni restaurar el stock.");
     }
 };
 
@@ -477,7 +564,7 @@ window.verDetalleVenta = async function(idVenta) {
             <div class="mb-3 small">
                 <div><strong>Cliente:</strong> ${nombreCliente}</div>
                 <div><strong>Fecha:</strong> ${fechaTexto}</div>
-                <div><strong>Medio de pago:</strong> ${(venta.medioPago || "").toUpperCase()}</div>
+                <div><strong>Medio de pago:</strong> ${formatearMedioPago(venta.medioPago)}</div>
                 <div><strong>Estado:</strong> ${esPendiente ? "Pendiente a entregar" : "Entregado"}</div>
             </div>
             <div class="table-responsive">
@@ -568,7 +655,7 @@ window.descargarTicketPDF = async function(idVenta) {
         y += 4;
         pdf.text(`Cliente: ${String(nombreCliente).slice(0, 28)}`, 5, y);
         y += 4;
-        pdf.text(`Pago: ${String(venta.medioPago || "").toUpperCase()}`, 5, y);
+        pdf.text(`Pago: ${formatearMedioPago(venta.medioPago)}`, 5, y);
 
         if (venta.estadoEntrega === "pendiente_entrega" || items.some(i => i.pendienteEntrega)) {
             y += 4;
@@ -661,10 +748,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
                 ? clientesMap[venta.idCliente]
                 : "Consumidor final";
 
-            let badgeClass = "bg-secondary";
-            if (venta.medioPago === "efectivo") badgeClass = "bg-success";
-            if (venta.medioPago === "transferencia") badgeClass = "bg-primary";
-            if (venta.medioPago === "cuenta_corriente") badgeClass = "bg-danger";
+            const badgeClass = obtenerBadgeMedioPago(venta.medioPago);
 
             const estadoBadge = esPendiente
                 ? `<span class="badge bg-warning text-dark">Pendiente a entregar</span>`
@@ -681,7 +765,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
                     <td class="py-2">
                         <div class="d-flex justify-content-between align-items-center">
                             <div>
-                                <span class="badge ${badgeClass}">${(venta.medioPago || "").toUpperCase()}</span>
+                                <span class="badge ${badgeClass}">${formatearMedioPago(venta.medioPago)}</span>
                                 ${estadoBadge}
                             </div>
                             <span class="fw-bold text-success">$${formatearARS(venta.total)}</span>
