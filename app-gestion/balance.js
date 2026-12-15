@@ -1,7 +1,96 @@
 import { db } from "./app.js";
 import { collection, getDocs, addDoc, doc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
-// 1. Cargar Gastos, Ventas y Calcular Balance Financiero con Filtro de Mes
+function obtenerFechaLocalISO(date = new Date()) {
+    const anio = date.getFullYear();
+    const mes = String(date.getMonth() + 1).padStart(2, "0");
+    const dia = String(date.getDate()).padStart(2, "0");
+    return `${anio}-${mes}-${dia}`;
+}
+
+function obtenerFechaReal(registro) {
+    if (registro?.fecha && typeof registro.fecha.toDate === "function") {
+        return registro.fecha.toDate();
+    }
+    if (typeof registro?.ordenCreacion === "number") {
+        return new Date(registro.ordenCreacion);
+    }
+    if (typeof registro?.fecha === "string") {
+        const partes = registro.fecha.split("-");
+        if (partes.length === 3) {
+            return new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]), 12, 0, 0);
+        }
+    }
+    return null;
+}
+
+function obtenerInicioSemanaLunes(referencia = new Date()) {
+    const inicio = new Date(referencia.getFullYear(), referencia.getMonth(), referencia.getDate(), 0, 0, 0, 0);
+    const diaSemana = inicio.getDay(); // 0 = domingo, 1 = lunes ... 6 = sábado
+    const diffLunes = diaSemana === 0 ? -6 : 1 - diaSemana;
+    inicio.setDate(inicio.getDate() + diffLunes);
+    return inicio;
+}
+
+function renderizarResumenDiarioMes(diasMap, contenedor, totalMes, anio, mesIdx) {
+    if (!contenedor) return;
+
+    const nombreMes = new Date(anio, mesIdx, 1).toLocaleDateString("es-AR", {
+        month: "long",
+        year: "numeric"
+    });
+
+    const diasOrdenados = Array.from(diasMap.entries()).sort((a, b) => a[0] - b[0]);
+
+    if (diasOrdenados.length === 0) {
+        contenedor.innerHTML = `
+            <div class="small text-muted">
+                Total vendido en <strong>${nombreMes}</strong>: <strong>$${totalMes.toFixed(2)}</strong> (sin ventas registradas en este mes).
+            </div>
+        `;
+        return;
+    }
+
+    const filas = diasOrdenados.map(([diaNum, info]) => {
+        const fechaCorta = `${String(diaNum).padStart(2, "0")}/${String(mesIdx + 1).padStart(2, "0")}/${anio}`;
+        const horaUltima = info.ultimaHora
+            ? info.ultimaHora.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })
+            : "";
+
+        return `
+            <tr>
+                <td>${fechaCorta}</td>
+                <td class="text-center">${info.cantidad}</td>
+                <td class="text-muted small">${horaUltima ? `Últ. ${horaUltima} hs` : ""}</td>
+                <td class="text-end fw-semibold text-success">$${info.total.toFixed(2)}</td>
+            </tr>
+        `;
+    }).join("");
+
+    contenedor.innerHTML = `
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <span class="fw-semibold text-capitalize">Detalle diario — ${nombreMes}</span>
+            <span class="badge bg-success">Total mes: $${totalMes.toFixed(2)}</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Día</th>
+                        <th class="text-center">Ventas</th>
+                        <th>Horario</th>
+                        <th class="text-end">Total del día</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    ${filas}
+                </tbody>
+            </table>
+        </div>
+    `;
+}
+
+// 1. Cargar Gastos, Ventas y Calcular Ganancias con Filtro de Mes
 export async function cargarBalanceYGastos() {
     const tablaGastos = document.getElementById("tabla-gastos");
     if (!tablaGastos) return;
@@ -24,29 +113,29 @@ export async function cargarBalanceYGastos() {
         }
     }
 
+    const ahoraReal = new Date();
+    const inicioHoy = new Date(ahoraReal.getFullYear(), ahoraReal.getMonth(), ahoraReal.getDate(), 0, 0, 0, 0);
+    const inicioSemana = obtenerInicioSemanaLunes(ahoraReal);
+
     try {
         const snapGastos = await getDocs(collection(db, "gastos"));
         let totalGastosMes = 0;
+        let gastosHoy = 0;
+        let gastosSemana = 0;
 
         snapGastos.forEach((docSnap) => {
             const g = docSnap.data();
             const id = docSnap.id;
             const monto = Number(g.monto) || 0;
+            const fechaGastoObj = obtenerFechaReal(g) || new Date();
+            const fechaStr = fechaGastoObj.toLocaleDateString("es-AR");
 
-            let fechaGastoObj = new Date();
-            let fechaStr = "Hoy";
+            if (fechaGastoObj >= inicioHoy && fechaGastoObj <= ahoraReal) {
+                gastosHoy += monto;
+            }
 
-            if (g.fecha) {
-                if (typeof g.fecha.toDate === "function") {
-                    fechaGastoObj = g.fecha.toDate();
-                    fechaStr = fechaGastoObj.toLocaleDateString("es-AR");
-                } else if (typeof g.fecha === "string") {
-                    const partes = g.fecha.split("-");
-                    if (partes.length === 3) {
-                        fechaGastoObj = new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
-                        fechaStr = `${partes[2]}/${partes[1]}/${partes[0]}`;
-                    }
-                }
+            if (fechaGastoObj >= inicioSemana && fechaGastoObj <= ahoraReal) {
+                gastosSemana += monto;
             }
 
             const esDelMes =
@@ -70,51 +159,74 @@ export async function cargarBalanceYGastos() {
         });
 
         const snapVentas = await getDocs(collection(db, "ventas"));
-        let ventaDiaria = 0;
-        let ventaSemanal = 0;
+        let ventasHoy = 0;
+        let ventasSemana = 0;
         let ventaMensualTotal = 0;
-
-        const ahora = new Date();
-        ahora.setHours(0, 0, 0, 0);
-
-        const hace7Dias = new Date();
-        hace7Dias.setDate(hace7Dias.getDate() - 7);
+        const ventasPorDiaMes = new Map();
 
         snapVentas.forEach((docSnap) => {
             const v = docSnap.data();
             const totalVenta = Number(v.total) || 0;
+            const fechaVenta = obtenerFechaReal(v);
 
-            if (v.fecha && typeof v.fecha.toDate === "function") {
-                const fechaVenta = v.fecha.toDate();
+            if (!fechaVenta) return;
 
-                if (
-                    fechaVenta.getMonth() === mesSeleccionado &&
-                    fechaVenta.getFullYear() === anioSeleccionado
-                ) {
-                    ventaMensualTotal += totalVenta;
+            if (fechaVenta >= inicioHoy && fechaVenta <= ahoraReal) {
+                ventasHoy += totalVenta;
+            }
+
+            if (fechaVenta >= inicioSemana && fechaVenta <= ahoraReal) {
+                ventasSemana += totalVenta;
+            }
+
+            if (
+                fechaVenta.getMonth() === mesSeleccionado &&
+                fechaVenta.getFullYear() === anioSeleccionado
+            ) {
+                ventaMensualTotal += totalVenta;
+
+                const diaNum = fechaVenta.getDate();
+                const actualDia = ventasPorDiaMes.get(diaNum) || {
+                    cantidad: 0,
+                    total: 0,
+                    ultimaHora: null
+                };
+
+                actualDia.cantidad += 1;
+                actualDia.total += totalVenta;
+                if (!actualDia.ultimaHora || fechaVenta > actualDia.ultimaHora) {
+                    actualDia.ultimaHora = fechaVenta;
                 }
 
-                if (fechaVenta >= hace7Dias) {
-                    ventaSemanal += totalVenta;
-                }
-
-                if (fechaVenta >= ahora) {
-                    ventaDiaria += totalVenta;
-                }
+                ventasPorDiaMes.set(diaNum, actualDia);
             }
         });
 
+        // Ganancia diaria = ventas del día - gastos del día
+        const gananciaDiaria = ventasHoy - gastosHoy;
+        // Ganancia semanal = ventas de la semana - gastos de la semana
+        const gananciaSemanal = ventasSemana - gastosSemana;
+        // Ganancia mensual neta = ventas del mes - gastos del mes
         const gananciaMensualNeta = ventaMensualTotal - totalGastosMes;
 
         const elDiaria = document.getElementById("ventaDiaria") || document.getElementById("gananciaDiaria");
         const elSemanal = document.getElementById("ventaSemanal") || document.getElementById("gananciaSemanal");
         const elVentaMensual = document.getElementById("ventaMensualTotal");
         const elGananciaMensual = document.getElementById("gananciaMensualNeta") || document.getElementById("gananciaMensual");
+        const elDetalleDiarioMes = document.getElementById("resumenVentasDiariasMes") || document.getElementById("ventasDiariasMes");
 
-        if (elDiaria) elDiaria.textContent = `$${ventaDiaria.toFixed(2)}`;
-        if (elSemanal) elSemanal.textContent = `$${ventaSemanal.toFixed(2)}`;
+        if (elDiaria) elDiaria.textContent = `$${gananciaDiaria.toFixed(2)}`;
+        if (elSemanal) elSemanal.textContent = `$${gananciaSemanal.toFixed(2)}`;
         if (elVentaMensual) elVentaMensual.textContent = `$${ventaMensualTotal.toFixed(2)}`;
         if (elGananciaMensual) elGananciaMensual.textContent = `$${gananciaMensualNeta.toFixed(2)}`;
+
+        renderizarResumenDiarioMes(
+            ventasPorDiaMes,
+            elDetalleDiarioMes,
+            ventaMensualTotal,
+            anioSeleccionado,
+            mesSeleccionado
+        );
     } catch (e) {
         console.error("Error al calcular el balance financiero: ", e);
     }
@@ -135,7 +247,7 @@ async function guardarNuevoGasto(e) {
     const fechaSeleccionada =
         fechaEl && fechaEl.value
             ? fechaEl.value
-            : new Date().toISOString().split("T")[0];
+            : obtenerFechaLocalISO();
 
     if (!concepto) {
         alert("Ingresá un concepto para el gasto.");
@@ -159,7 +271,7 @@ async function guardarNuevoGasto(e) {
         if (formGasto) formGasto.reset();
 
         if (fechaEl) {
-            fechaEl.value = new Date().toISOString().split("T")[0];
+            fechaEl.value = obtenerFechaLocalISO();
         }
 
         const modalElement = document.getElementById("modalGasto");
@@ -182,7 +294,7 @@ export function configurarBalanceYGastos() {
     const inputFiltroMes = document.getElementById("filtroMesBalance");
 
     if (inputFecha && !inputFecha.value) {
-        inputFecha.value = new Date().toISOString().split("T")[0];
+        inputFecha.value = obtenerFechaLocalISO();
     }
 
     if (inputFiltroMes && !inputFiltroMes.dataset.listenerAttached) {
@@ -196,7 +308,6 @@ export function configurarBalanceYGastos() {
         formGasto.dataset.listenerAttached = "true";
         formGasto.addEventListener("submit", guardarNuevoGasto);
 
-        // Si hay un botón submit dentro o con id btnGuardarGasto, lo respaldamos
         const btnGuardar = formGasto.querySelector('[type="submit"]') || document.getElementById("btnGuardarGasto");
         if (btnGuardar) {
             btnGuardar.addEventListener("click", (ev) => {
