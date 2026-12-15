@@ -405,7 +405,7 @@
                             <h5 class="card-title text-center mb-3">Registro Diario</h5>
                         
                             <!-- Pestañas de filtrado rápido -->
-                            <ul class="nav nav-pills nav-fill mb-3" id="pills-tab" role="tablist">
+                            <ul class="nav nav-pills nav-fill gap-1 mb-3" id="pills-tab" role="tablist">
                                 <li class="nav-item" role="presentation">
                                     <button type="button" class="nav-link active btn-sm" data-filtro="todos">General</button>
                                 </li>
@@ -416,9 +416,21 @@
                                     <button type="button" class="nav-link btn-sm" data-filtro="transferencia">Transf.</button>
                                 </li>
                                 <li class="nav-item" role="presentation">
+                                    <button type="button" class="nav-link btn-sm" data-filtro="tarjeta_debito">Débito</button>
+                                </li>
+                                <li class="nav-item" role="presentation">
+                                    <button type="button" class="nav-link btn-sm" data-filtro="tarjeta_credito">Crédito</button>
+                                </li>
+                                <li class="nav-item" role="presentation">
+                                    <button type="button" class="nav-link btn-sm" data-filtro="qr">QR</button>
+                                </li>
+                                <li class="nav-item" role="presentation">
                                     <button type="button" class="nav-link btn-sm text-danger" data-filtro="cuenta_corriente">Fiado</button>
                                 </li>
                             </ul>
+                        
+                            <!-- Resumen por medio de pago -->
+                            <div id="resumenMediosPago" class="mb-3"></div>
                         
                             <!-- Lista de ventas registradas -->
                             <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">

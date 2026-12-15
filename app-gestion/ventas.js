@@ -12,13 +12,17 @@ const MEDIOS_PAGO_LABELS = {
     qr: "QR"
 };
 
+function normalizarMedioPago(medioPago) {
+    return String(medioPago || "").toLowerCase().trim();
+}
+
 function formatearMedioPago(medioPago) {
-    const clave = String(medioPago || "").toLowerCase().trim();
+    const clave = normalizarMedioPago(medioPago);
     return MEDIOS_PAGO_LABELS[clave] || clave.replace(/_/g, " ").toUpperCase();
 }
 
 function obtenerBadgeMedioPago(medioPago) {
-    const clave = String(medioPago || "").toLowerCase().trim();
+    const clave = normalizarMedioPago(medioPago);
     if (clave === "efectivo") return "bg-success";
     if (clave === "transferencia") return "bg-primary";
     if (clave === "cuenta_corriente") return "bg-danger";
@@ -50,6 +54,36 @@ function obtenerTimestampVenta(venta) {
         return venta.fecha.toDate().getTime();
     }
     return 0;
+}
+
+function renderizarResumenMediosPago(ventasList) {
+    const contenedor = document.getElementById("resumenMediosPago");
+    if (!contenedor) return;
+
+    const totalesPorMedio = new Map();
+    ventasList.forEach((venta) => {
+        const clave = normalizarMedioPago(venta.medioPago) || "sin_especificar";
+        const actual = totalesPorMedio.get(clave) || { cantidad: 0, total: 0 };
+        actual.cantidad += 1;
+        actual.total += Number(venta.total) || 0;
+        totalesPorMedio.set(clave, actual);
+    });
+
+    if (totalesPorMedio.size === 0) {
+        contenedor.innerHTML = `<div class="small text-muted">Sin ventas para resumir por medio de pago.</div>`;
+        return;
+    }
+
+    const badges = Array.from(totalesPorMedio.entries()).map(([clave, info]) => {
+        const badgeClass = obtenerBadgeMedioPago(clave);
+        return `
+            <span class="badge ${badgeClass} p-2">
+                ${formatearMedioPago(clave)}: ${info.cantidad} (${formatearARS(info.total)} ARS)
+            </span>
+        `;
+    }).join("");
+
+    contenedor.innerHTML = `<div class="d-flex flex-wrap gap-2">${badges}</div>`;
 }
 
 // 1. Cargar los selects de Clientes y Productos en la pantalla de ventas
@@ -251,10 +285,15 @@ export function configurarRegistroVenta() {
 
     btnRegistrar.addEventListener("click", async () => {
         const idCliente = document.getElementById("selectCliente").value;
-        const medioPago = document.getElementById("medioPago").value;
+        const medioPago = normalizarMedioPago(document.getElementById("medioPago").value);
 
         if (!idCliente) {
             alert("Por favor, seleccioná un cliente para registrar la venta.");
+            return;
+        }
+
+        if (!medioPago) {
+            alert("Por favor, seleccioná un medio de pago.");
             return;
         }
 
@@ -713,6 +752,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
     if (!tabla) return;
 
     tabla.innerHTML = "";
+    const filtroNormalizado = normalizarMedioPago(filtro) || "todos";
 
     try {
         const [snapVentas, snapClientes] = await Promise.all([
@@ -729,10 +769,12 @@ export async function cargarRegistroDiario(filtro = "todos") {
         const ventasFiltradas = [];
         snapVentas.forEach((docSnap) => {
             const venta = docSnap.data();
-            if (filtro === "todos" || venta.medioPago === filtro) {
+            const medioVenta = normalizarMedioPago(venta.medioPago);
+            if (filtroNormalizado === "todos" || medioVenta === filtroNormalizado) {
                 ventasFiltradas.push({
                     id: docSnap.id,
                     ...venta,
+                    medioPago: medioVenta,
                     _ts: obtenerTimestampVenta(venta)
                 });
             }
@@ -740,6 +782,8 @@ export async function cargarRegistroDiario(filtro = "todos") {
 
         // Ordenar de arriba hacia abajo: la última venta cargada aparece primera
         ventasFiltradas.sort((a, b) => b._ts - a._ts);
+
+        renderizarResumenMediosPago(ventasFiltradas);
 
         ventasFiltradas.forEach((venta) => {
             const esPendiente = venta.estadoEntrega === "pendiente_entrega" ||
