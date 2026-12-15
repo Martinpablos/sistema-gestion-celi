@@ -32,20 +32,23 @@ function obtenerInicioSemanaLunes(referencia = new Date()) {
     return inicio;
 }
 
-function renderizarResumenDiarioMes(diasMap, contenedor, totalMes, anio, mesIdx) {
+function renderizarResumenDiarioMes(movimientosPorDia, contenedor, totalVentasMes, totalGastosMes, anio, mesIdx) {
     if (!contenedor) return;
 
+    const gananciaMes = totalVentasMes - totalGastosMes;
     const nombreMes = new Date(anio, mesIdx, 1).toLocaleDateString("es-AR", {
         month: "long",
         year: "numeric"
     });
 
-    const diasOrdenados = Array.from(diasMap.entries()).sort((a, b) => a[0] - b[0]);
+    const diasOrdenados = Array.from(movimientosPorDia.entries()).sort((a, b) => a[0] - b[0]);
 
     if (diasOrdenados.length === 0) {
         contenedor.innerHTML = `
             <div class="small text-muted">
-                Total vendido en <strong>${nombreMes}</strong>: <strong>$${totalMes.toFixed(2)}</strong> (sin ventas registradas en este mes).
+                <strong>${nombreMes}</strong> — Ventas: <strong>$${totalVentasMes.toFixed(2)}</strong> |
+                Gastos: <strong>$${totalGastosMes.toFixed(2)}</strong> |
+                Ganancia: <strong>$${gananciaMes.toFixed(2)}</strong> (sin movimientos en este mes).
             </div>
         `;
         return;
@@ -53,33 +56,36 @@ function renderizarResumenDiarioMes(diasMap, contenedor, totalMes, anio, mesIdx)
 
     const filas = diasOrdenados.map(([diaNum, info]) => {
         const fechaCorta = `${String(diaNum).padStart(2, "0")}/${String(mesIdx + 1).padStart(2, "0")}/${anio}`;
-        const horaUltima = info.ultimaHora
-            ? info.ultimaHora.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })
-            : "";
+        const gananciaDia = info.ventas - info.gastos;
+        const claseGanancia = gananciaDia >= 0 ? "text-success" : "text-danger";
 
         return `
             <tr>
-                <td>${fechaCorta}</td>
-                <td class="text-center">${info.cantidad}</td>
-                <td class="text-muted small">${horaUltima ? `Últ. ${horaUltima} hs` : ""}</td>
-                <td class="text-end fw-semibold text-success">$${info.total.toFixed(2)}</td>
+                <td>${fechaCorta} <span class="text-muted small">(${info.cantidadVentas} vta.)</span></td>
+                <td class="text-end">$${info.ventas.toFixed(2)}</td>
+                <td class="text-end text-danger">-$${info.gastos.toFixed(2)}</td>
+                <td class="text-end fw-bold ${claseGanancia}">$${gananciaDia.toFixed(2)}</td>
             </tr>
         `;
     }).join("");
 
     contenedor.innerHTML = `
-        <div class="d-flex justify-content-between align-items-center mb-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <span class="fw-semibold text-capitalize">Detalle diario — ${nombreMes}</span>
-            <span class="badge bg-success">Total mes: $${totalMes.toFixed(2)}</span>
+            <div class="d-flex flex-wrap gap-2">
+                <span class="badge bg-secondary">Ventas: $${totalVentasMes.toFixed(2)}</span>
+                <span class="badge bg-danger">Gastos: -$${totalGastosMes.toFixed(2)}</span>
+                <span class="badge bg-success">Ganancia: $${gananciaMes.toFixed(2)}</span>
+            </div>
         </div>
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
                 <thead>
                     <tr>
                         <th>Día</th>
-                        <th class="text-center">Ventas</th>
-                        <th>Horario</th>
-                        <th class="text-end">Total del día</th>
+                        <th class="text-end">Ventas del día</th>
+                        <th class="text-end">Gastos del día</th>
+                        <th class="text-end">Ganancia (V - G)</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -90,7 +96,7 @@ function renderizarResumenDiarioMes(diasMap, contenedor, totalMes, anio, mesIdx)
     `;
 }
 
-// 1. Cargar Gastos, Ventas y Calcular Ganancias con Filtro de Mes
+// 1. Cargar Gastos, Ventas y Calcular Ventas + Ganancias con Filtro de Mes
 export async function cargarBalanceYGastos() {
     const tablaGastos = document.getElementById("tabla-gastos");
     if (!tablaGastos) return;
@@ -116,6 +122,7 @@ export async function cargarBalanceYGastos() {
     const ahoraReal = new Date();
     const inicioHoy = new Date(ahoraReal.getFullYear(), ahoraReal.getMonth(), ahoraReal.getDate(), 0, 0, 0, 0);
     const inicioSemana = obtenerInicioSemanaLunes(ahoraReal);
+    const movimientosPorDia = new Map();
 
     try {
         const snapGastos = await getDocs(collection(db, "gastos"));
@@ -144,6 +151,16 @@ export async function cargarBalanceYGastos() {
 
             if (esDelMes) {
                 totalGastosMes += monto;
+
+                const diaNum = fechaGastoObj.getDate();
+                const infoDia = movimientosPorDia.get(diaNum) || {
+                    cantidadVentas: 0,
+                    ventas: 0,
+                    gastos: 0
+                };
+                infoDia.gastos += monto;
+                movimientosPorDia.set(diaNum, infoDia);
+
                 tablaGastos.innerHTML += `
                     <tr>
                         <td>${fechaStr}</td>
@@ -162,7 +179,6 @@ export async function cargarBalanceYGastos() {
         let ventasHoy = 0;
         let ventasSemana = 0;
         let ventaMensualTotal = 0;
-        const ventasPorDiaMes = new Map();
 
         snapVentas.forEach((docSnap) => {
             const v = docSnap.data();
@@ -186,44 +202,54 @@ export async function cargarBalanceYGastos() {
                 ventaMensualTotal += totalVenta;
 
                 const diaNum = fechaVenta.getDate();
-                const actualDia = ventasPorDiaMes.get(diaNum) || {
-                    cantidad: 0,
-                    total: 0,
-                    ultimaHora: null
+                const infoDia = movimientosPorDia.get(diaNum) || {
+                    cantidadVentas: 0,
+                    ventas: 0,
+                    gastos: 0
                 };
-
-                actualDia.cantidad += 1;
-                actualDia.total += totalVenta;
-                if (!actualDia.ultimaHora || fechaVenta > actualDia.ultimaHora) {
-                    actualDia.ultimaHora = fechaVenta;
-                }
-
-                ventasPorDiaMes.set(diaNum, actualDia);
+                infoDia.cantidadVentas += 1;
+                infoDia.ventas += totalVenta;
+                movimientosPorDia.set(diaNum, infoDia);
             }
         });
 
-        // Ganancia diaria = ventas del día - gastos del día
+        // Ganancia = Ventas - Gastos
         const gananciaDiaria = ventasHoy - gastosHoy;
-        // Ganancia semanal = ventas de la semana - gastos de la semana
         const gananciaSemanal = ventasSemana - gastosSemana;
-        // Ganancia mensual neta = ventas del mes - gastos del mes
         const gananciaMensualNeta = ventaMensualTotal - totalGastosMes;
 
         const elDiaria = document.getElementById("ventaDiaria") || document.getElementById("gananciaDiaria");
+        const elVentasHoy = document.getElementById("ventaDiariaTotal") || document.getElementById("ventasHoyTotal");
+        const elDetalleDiarioCard = document.getElementById("detalleDiarioCard");
+
         const elSemanal = document.getElementById("ventaSemanal") || document.getElementById("gananciaSemanal");
+        const elVentasSemana = document.getElementById("ventaSemanalTotal") || document.getElementById("ventasSemanaTotal");
+        const elDetalleSemanalCard = document.getElementById("detalleSemanalCard");
+
         const elVentaMensual = document.getElementById("ventaMensualTotal");
         const elGananciaMensual = document.getElementById("gananciaMensualNeta") || document.getElementById("gananciaMensual");
         const elDetalleDiarioMes = document.getElementById("resumenVentasDiariasMes") || document.getElementById("ventasDiariasMes");
 
         if (elDiaria) elDiaria.textContent = `$${gananciaDiaria.toFixed(2)}`;
+        if (elVentasHoy) elVentasHoy.textContent = `$${ventasHoy.toFixed(2)}`;
+        if (elDetalleDiarioCard) {
+            elDetalleDiarioCard.textContent = `Ventas: $${ventasHoy.toFixed(2)} - Gastos: $${gastosHoy.toFixed(2)}`;
+        }
+
         if (elSemanal) elSemanal.textContent = `$${gananciaSemanal.toFixed(2)}`;
+        if (elVentasSemana) elVentasSemana.textContent = `$${ventasSemana.toFixed(2)}`;
+        if (elDetalleSemanalCard) {
+            elDetalleSemanalCard.textContent = `Ventas: $${ventasSemana.toFixed(2)} - Gastos: $${gastosSemana.toFixed(2)}`;
+        }
+
         if (elVentaMensual) elVentaMensual.textContent = `$${ventaMensualTotal.toFixed(2)}`;
         if (elGananciaMensual) elGananciaMensual.textContent = `$${gananciaMensualNeta.toFixed(2)}`;
 
         renderizarResumenDiarioMes(
-            ventasPorDiaMes,
+            movimientosPorDia,
             elDetalleDiarioMes,
             ventaMensualTotal,
+            totalGastosMes,
             anioSeleccionado,
             mesSeleccionado
         );
