@@ -390,10 +390,37 @@
                                         <option value="tarjeta_debito">Tarjeta de Débito</option>
                                         <option value="tarjeta_credito">Tarjeta de Crédito</option>
                                         <option value="qr">QR</option>
+                                        <option value="combinado">Combinar medios de pago</option>
                                     </select>
                                 </div>
                                 <div class="col-md-6">
                                     <button type="button" class="btn btn-success w-100 py-2 fw-bold" id="btnRegistrarVenta">💾 Registrar Venta</button>
+                                </div>
+                            </div>
+                        
+                            <!-- BLOQUE PARA COMBINAR MEDIOS DE PAGO -->
+                            <div id="bloquePagosCombinados" class="border rounded p-3 mt-3 bg-light">
+                                <div class="small fw-semibold mb-2">Combinar medios de pago (opcional o al elegir "Combinar")</div>
+                                <div class="row g-2">
+                                    <div class="col-md-5">
+                                        <select id="medioPagoCombinado" class="form-select form-select-sm">
+                                            <option value="efectivo">Efectivo</option>
+                                            <option value="transferencia">Transferencia</option>
+                                            <option value="tarjeta_debito">Tarjeta de Débito</option>
+                                            <option value="tarjeta_credito">Tarjeta de Crédito</option>
+                                            <option value="qr">QR</option>
+                                            <option value="cuenta_corriente">Cuenta Corriente</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <input type="number" min="0" step="1" id="montoPagoCombinado" class="form-control form-control-sm" placeholder="Monto ($)">
+                                    </div>
+                                    <div class="col-md-3">
+                                        <button type="button" id="btnAgregarPagoCombinado" class="btn btn-sm btn-outline-dark w-100">+ Agregar pago</button>
+                                    </div>
+                                </div>
+                                <div id="listaPagosCombinados" class="mt-2">
+                                    <div class="small text-muted">Sin pagos combinados cargados.</div>
                                 </div>
                             </div>
                         </div>
@@ -415,6 +442,7 @@
                                     <option value="tarjeta_credito">Tarjeta de Crédito</option>
                                     <option value="qr">QR</option>
                                     <option value="cuenta_corriente">Cuenta Corriente (Fiado)</option>
+                                    <option value="combinado">Combinado</option>
                                 </select>
                             </div>
                         

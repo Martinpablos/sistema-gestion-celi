@@ -2,6 +2,7 @@ import { db } from "./app.js";
 import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, getDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
 let carrito = [];
+let pagosCombinados = [];
 
 const MEDIOS_PAGO_LABELS = {
     efectivo: "EFECTIVO",
@@ -9,7 +10,8 @@ const MEDIOS_PAGO_LABELS = {
     cuenta_corriente: "CUENTA CORRIENTE",
     tarjeta_debito: "TARJETA DE DÉBITO",
     tarjeta_credito: "TARJETA DE CRÉDITO",
-    qr: "QR"
+    qr: "QR",
+    combinado: "COMBINADO"
 };
 
 function normalizarMedioPago(medioPago) {
@@ -29,7 +31,17 @@ function obtenerBadgeMedioPago(medioPago) {
     if (clave === "tarjeta_debito") return "bg-info text-dark";
     if (clave === "tarjeta_credito") return "bg-dark";
     if (clave === "qr") return "bg-warning text-dark";
+    if (clave === "combinado") return "bg-purple text-white bg-secondary";
     return "bg-secondary";
+}
+
+function formatearTextoPagosVenta(venta) {
+    if (Array.isArray(venta.pagos) && venta.pagos.length > 0) {
+        return venta.pagos
+            .map(p => `${formatearMedioPago(p.medio)} ($${formatearARS(p.monto)})`)
+            .join(" + ");
+    }
+    return formatearMedioPago(venta.medioPago);
 }
 
 // Redondea siempre hacia arriba de a $100
@@ -56,17 +68,97 @@ function obtenerTimestampVenta(venta) {
     return 0;
 }
 
+function renderizarPagosCombinados(totalVenta = 0) {
+    const contenedor = document.getElementById("listaPagosCombinados");
+    if (!contenedor) return;
+
+    if (pagosCombinados.length === 0) {
+        contenedor.innerHTML = `<div class="small text-muted">Sin pagos combinados cargados.</div>`;
+        return;
+    }
+
+    const sumaPagos = pagosCombinados.reduce((acc, p) => acc + (Number(p.monto) || 0), 0);
+    const diferencia = totalVenta - sumaPagos;
+
+    const filas = pagosCombinados.map((p, idx) => `
+        <div class="d-flex justify-content-between align-items-center border rounded px-2 py-1 mb-1 small bg-light">
+            <span><strong>${formatearMedioPago(p.medio)}</strong>: $${formatearARS(p.monto)}</span>
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="window.eliminarPagoCombinado(${idx})">✕</button>
+        </div>
+    `).join("");
+
+    let estadoSuma = "";
+    if (totalVenta > 0) {
+        if (Math.abs(diferencia) < 0.01) {
+            estadoSuma = `<div class="small text-success fw-semibold mt-1">✓ Monto cubierto al 100%</div>`;
+        } else if (diferencia > 0) {
+            estadoSuma = `<div class="small text-warning text-dark mt-1">Faltan cubrir: $${formatearARS(diferencia)}</div>`;
+        } else {
+            estadoSuma = `<div class="small text-danger mt-1">Supera el total por: $${formatearARS(Math.abs(diferencia))}</div>`;
+        }
+    }
+
+    contenedor.innerHTML = `${filas}${estadoSuma}`;
+}
+
+window.eliminarPagoCombinado = function(index) {
+    pagosCombinados.splice(index, 1);
+    const totalCarrito = carrito.reduce((acc, item) => acc + (Number(item.subtotal) || 0), 0);
+    renderizarPagosCombinados(totalCarrito);
+};
+
+export function configurarPagosCombinados() {
+    const btnAgregarPago = document.getElementById("btnAgregarPagoCombinado");
+    if (!btnAgregarPago || btnAgregarPago.dataset.listenerAttached) return;
+
+    btnAgregarPago.dataset.listenerAttached = "true";
+    btnAgregarPago.addEventListener("click", () => {
+        const selectMedio = document.getElementById("medioPagoCombinado") || document.getElementById("medioPago");
+        const inputMonto = document.getElementById("montoPagoCombinado");
+
+        const medio = normalizarMedioPago(selectMedio ? selectMedio.value : "");
+        const monto = inputMonto ? Number(inputMonto.value) : 0;
+
+        if (!medio || medio === "combinado") {
+            alert("Seleccioná un medio de pago válido.");
+            return;
+        }
+
+        if (isNaN(monto) || monto <= 0) {
+            alert("Ingresá un monto mayor a 0.");
+            return;
+        }
+
+        pagosCombinados.push({ medio, monto });
+        if (inputMonto) inputMonto.value = "";
+
+        const totalCarrito = carrito.reduce((acc, item) => acc + (Number(item.subtotal) || 0), 0);
+        renderizarPagosCombinados(totalCarrito);
+    });
+}
+
 function renderizarResumenMediosPago(ventasList) {
     const contenedor = document.getElementById("resumenMediosPago");
     if (!contenedor) return;
 
     const totalesPorMedio = new Map();
+
     ventasList.forEach((venta) => {
-        const clave = normalizarMedioPago(venta.medioPago) || "sin_especificar";
-        const actual = totalesPorMedio.get(clave) || { cantidad: 0, total: 0 };
-        actual.cantidad += 1;
-        actual.total += Number(venta.total) || 0;
-        totalesPorMedio.set(clave, actual);
+        if (Array.isArray(venta.pagos) && venta.pagos.length > 0) {
+            venta.pagos.forEach((p) => {
+                const clave = normalizarMedioPago(p.medio) || "sin_especificar";
+                const actual = totalesPorMedio.get(clave) || { cantidad: 0, total: 0 };
+                actual.cantidad += 1;
+                actual.total += Number(p.monto) || 0;
+                totalesPorMedio.set(clave, actual);
+            });
+        } else {
+            const clave = normalizarMedioPago(venta.medioPago) || "sin_especificar";
+            const actual = totalesPorMedio.get(clave) || { cantidad: 0, total: 0 };
+            actual.cantidad += 1;
+            actual.total += Number(venta.total) || 0;
+            totalesPorMedio.set(clave, actual);
+        }
     });
 
     if (totalesPorMedio.size === 0) {
@@ -271,6 +363,8 @@ function renderizarCarrito() {
     if (spanTotal) {
         spanTotal.textContent = formatearARS(totalGeneral);
     }
+
+    renderizarPagosCombinados(totalGeneral);
 }
 
 window.eliminarItemCarrito = function(index) {
@@ -278,21 +372,73 @@ window.eliminarItemCarrito = function(index) {
     renderizarCarrito();
 };
 
+function resolverPagosParaVenta(medioPagoSeleccionado, totalVenta) {
+    if (medioPagoSeleccionado !== "combinado") {
+        if (pagosCombinados.length > 0) {
+            const suma = pagosCombinados.reduce((acc, p) => acc + (Number(p.monto) || 0), 0);
+            if (Math.abs(suma - totalVenta) > 0.01) {
+                alert(`La suma de los pagos combinados ($${formatearARS(suma)}) no coincide con el total de la venta ($${formatearARS(totalVenta)}).`);
+                return null;
+            }
+            return { medioPago: "combinado", pagos: [...pagosCombinados] };
+        }
+        return {
+            medioPago: medioPagoSeleccionado,
+            pagos: [{ medio: medioPagoSeleccionado, monto: totalVenta }]
+        };
+    }
+
+    // Si eligió "combinado", usar pagosCombinados si ya cargó varios, o pedir 2 pagos rápidos si no hay lista
+    let lista = [...pagosCombinados];
+    if (lista.length < 2) {
+        const primerMedio = normalizarMedioPago(prompt("Primer medio de pago (efectivo, transferencia, tarjeta_debito, tarjeta_credito, qr, cuenta_corriente):", "efectivo"));
+        if (!primerMedio) return null;
+
+        const primerMonto = Number(prompt(`Total de la venta: $${formatearARS(totalVenta)}. ¿Cuánto paga con ${primerMedio}?`, ""));
+        if (isNaN(primerMonto) || primerMonto <= 0 || primerMonto >= totalVenta) {
+            alert("Ingresá un monto válido mayor a 0 y menor al total de la venta.");
+            return null;
+        }
+
+        const segundoMedio = normalizarMedioPago(prompt("Segundo medio de pago (efectivo, transferencia, tarjeta_debito, tarjeta_credito, qr, cuenta_corriente):", "transferencia"));
+        if (!segundoMedio) return null;
+
+        const restante = Number((totalVenta - primerMonto).toFixed(2));
+        lista = [
+            { medio: primerMedio, monto: primerMonto },
+            { medio: segundoMedio, monto: restante }
+        ];
+    }
+
+    const sumaLista = lista.reduce((acc, p) => acc + (Number(p.monto) || 0), 0);
+    if (Math.abs(sumaLista - totalVenta) > 0.01) {
+        alert(`Los pagos combinados suman $${formatearARS(sumaLista)}, pero el total de la venta es $${formatearARS(totalVenta)}.`);
+        return null;
+    }
+
+    return { medioPago: "combinado", pagos: lista };
+}
+
 // 3. Registrar la Venta en Firebase
 export function configurarRegistroVenta() {
+    configurarPagosCombinados();
+
     const btnRegistrar = document.getElementById("btnRegistrarVenta");
     if (!btnRegistrar) return;
 
     btnRegistrar.addEventListener("click", async () => {
-        const idCliente = document.getElementById("selectCliente").value;
-        const medioPago = normalizarMedioPago(document.getElementById("medioPago").value);
+        const selectClienteEl = document.getElementById("selectCliente");
+        const medioPagoEl = document.getElementById("medioPago");
+
+        const idCliente = selectClienteEl ? selectClienteEl.value : "";
+        const medioPagoRaw = normalizarMedioPago(medioPagoEl ? medioPagoEl.value : "efectivo");
 
         if (!idCliente) {
             alert("Por favor, seleccioná un cliente para registrar la venta.");
             return;
         }
 
-        if (!medioPago) {
+        if (!medioPagoRaw) {
             alert("Por favor, seleccioná un medio de pago.");
             return;
         }
@@ -303,6 +449,9 @@ export function configurarRegistroVenta() {
         }
 
         const totalVenta = carrito.reduce((acc, item) => acc + item.subtotal, 0);
+        const resuelto = resolverPagosParaVenta(medioPagoRaw, totalVenta);
+        if (!resuelto) return;
+
         const tienePendientes = carrito.some(item => item.pendienteEntrega);
         const estadoEntrega = tienePendientes ? "pendiente_entrega" : "entregado";
 
@@ -312,7 +461,8 @@ export function configurarRegistroVenta() {
                 idCliente,
                 items: carrito,
                 total: totalVenta,
-                medioPago,
+                medioPago: resuelto.medioPago,
+                pagos: resuelto.pagos,
                 estadoEntrega,
                 ordenCreacion: Date.now(),
                 fecha: serverTimestamp()
@@ -360,13 +510,17 @@ export function configurarRegistroVenta() {
                 }
             }
 
-            // C. Si es Cuenta Corriente, sumar la deuda al cliente seleccionado
-            if (medioPago === "cuenta_corriente") {
+            // C. Si es Cuenta Corriente (simple o combinada), sumar la deuda correspondiente al cliente
+            const montoCuentaCorriente = resuelto.pagos
+                .filter(p => normalizarMedioPago(p.medio) === "cuenta_corriente")
+                .reduce((acc, p) => acc + (Number(p.monto) || 0), 0);
+
+            if (montoCuentaCorriente > 0) {
                 const refCliente = doc(db, "clientes", idCliente);
                 const snapCliente = await getDoc(refCliente);
                 if (snapCliente.exists()) {
                     const deudaActual = Number(snapCliente.data().deuda) || 0;
-                    await updateDoc(refCliente, { deuda: deudaActual + totalVenta });
+                    await updateDoc(refCliente, { deuda: deudaActual + montoCuentaCorriente });
                 }
             }
 
@@ -376,12 +530,14 @@ export function configurarRegistroVenta() {
                     : "¡Venta registrada con éxito y stock actualizado!"
             );
 
-            // Limpiar carrito y formulario
+            // Limpiar carrito, pagos combinados y formulario
             carrito = [];
+            pagosCombinados = [];
             renderizarCarrito();
-            document.getElementById("formVenta").reset();
-            inicializarSelectsVenta();
-            cargarRegistroDiario();
+            const formVentaEl = document.getElementById("formVenta");
+            if (formVentaEl) formVentaEl.reset();
+            await inicializarSelectsVenta();
+            await cargarRegistroDiario();
 
         } catch (e) {
             console.error("Error al registrar la venta: ", e);
@@ -600,7 +756,7 @@ window.verDetalleVenta = async function(idVenta) {
             <div class="mb-3 small">
                 <div><strong>Cliente:</strong> ${nombreCliente}</div>
                 <div><strong>Fecha:</strong> ${fechaTexto}</div>
-                <div><strong>Medio de pago:</strong> ${formatearMedioPago(venta.medioPago)}</div>
+                <div><strong>Medio de pago:</strong> ${formatearTextoPagosVenta(venta)}</div>
                 <div><strong>Estado:</strong> ${esPendiente ? "Pendiente a entregar" : "Entregado"}</div>
             </div>
             <div class="table-responsive">
@@ -661,7 +817,8 @@ window.descargarTicketPDF = async function(idVenta) {
         }
 
         const items = Array.isArray(venta.items) ? venta.items : [];
-        const altoTicket = Math.max(125, 78 + items.length * 10);
+        const extrasPago = Array.isArray(venta.pagos) && venta.pagos.length > 1 ? venta.pagos.length * 4 : 0;
+        const altoTicket = Math.max(125, 78 + items.length * 10 + extrasPago);
 
         const { jsPDF } = window.jspdf;
         const pdf = new jsPDF({ unit: "mm", format: [80, altoTicket] });
@@ -691,7 +848,14 @@ window.descargarTicketPDF = async function(idVenta) {
         y += 4;
         pdf.text(`Cliente: ${String(nombreCliente).slice(0, 28)}`, 5, y);
         y += 4;
-        pdf.text(`Pago: ${formatearMedioPago(venta.medioPago)}`, 5, y);
+        pdf.text(`Pago: ${String(formatearTextoPagosVenta(venta)).slice(0, 42)}`, 5, y);
+
+        if (Array.isArray(venta.pagos) && venta.pagos.length > 1) {
+            venta.pagos.forEach((p) => {
+                y += 4;
+                pdf.text(`  - ${formatearMedioPago(p.medio)}: $${formatearARS(p.monto)}`, 5, y);
+            });
+        }
 
         if (venta.estadoEntrega === "pendiente_entrega" || items.some(i => i.pendienteEntrega)) {
             y += 4;
@@ -770,7 +934,12 @@ export async function cargarRegistroDiario(filtro = "todos") {
         snapVentas.forEach((docSnap) => {
             const venta = docSnap.data();
             const medioVenta = normalizarMedioPago(venta.medioPago);
-            if (filtroNormalizado === "todos" || medioVenta === filtroNormalizado) {
+            const coincidePago =
+                filtroNormalizado === "todos" ||
+                medioVenta === filtroNormalizado ||
+                (Array.isArray(venta.pagos) && venta.pagos.some(p => normalizarMedioPago(p.medio) === filtroNormalizado));
+
+            if (coincidePago) {
                 ventasFiltradas.push({
                     id: docSnap.id,
                     ...venta,
@@ -815,6 +984,7 @@ export async function cargarRegistroDiario(filtro = "todos") {
                             </div>
                             <span class="fw-bold text-success">$${formatearARS(venta.total)}</span>
                         </div>
+                        <div class="small text-muted mt-1">${formatearTextoPagosVenta(venta)}</div>
                         <div class="fw-semibold text-dark mt-1">${nombreCliente}</div>
                         <div class="d-flex justify-content-between align-items-center mt-1">
                             <small class="text-muted">Ítems: ${cantItems} prod.</small>
